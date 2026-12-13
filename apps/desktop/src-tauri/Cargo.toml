@@ -25,6 +25,9 @@ base64 = "0.22"
 xcap = "0.0.14"
 image = { version = "0.25", default-features = false, features = ["png"] }
 
+[target.'cfg(windows)'.dependencies]
+winreg = "0.55"
+
 [profile.release]
 panic = "abort"
 codegen-units = 1

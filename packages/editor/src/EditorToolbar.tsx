@@ -2,6 +2,7 @@ import { ANNOTATION_COLORS, type AnnotationTool } from "@snapshort/core";
 import { prewarmOcr, recognizeWords } from "@snapshort/ocr";
 import { useCallback, useEffect } from "react";
 import { copyPngToClipboard, downloadPng, exportStagePng } from "./export";
+import { magnifierPlacement, ZOOM_SIZES } from "./magnifier";
 import { detectPiiFromOcr, useEditorStore } from "./store";
 
 const TOOLS: Array<{ id: AnnotationTool; label: string; tip: string }> = [
@@ -12,6 +13,7 @@ const TOOLS: Array<{ id: AnnotationTool; label: string; tip: string }> = [
   { id: "underline", label: "Line", tip: "U" },
   { id: "text", label: "Text", tip: "T" },
   { id: "frost", label: "Pixelate", tip: "B" },
+  { id: "zoom", label: "Zoom", tip: "Z" },
 ];
 
 export interface EditorToolbarProps {
@@ -19,13 +21,16 @@ export interface EditorToolbarProps {
   mode?: "full" | "lite";
   /** Desktop Save dialog - when set, used instead of browser download */
   onSaveFile?: (dataUrl: string, filename: string) => Promise<void>;
+  onMinimize?: () => void;
+  onNewScreenshot?: () => void;
 }
 
-export function EditorToolbar({ onClose, mode = "full", onSaveFile }: EditorToolbarProps) {
+export function EditorToolbar({ onClose, mode = "full", onSaveFile, onNewScreenshot }: EditorToolbarProps) {
   const tool = useEditorStore((s) => s.tool);
   const color = useEditorStore((s) => s.color);
   const strokeWidth = useEditorStore((s) => s.strokeWidth);
   const scanning = useEditorStore((s) => s.scanning);
+  const locateNote = useEditorStore((s) => s.locateNote);
   const piiHits = useEditorStore((s) => s.piiHits);
   const imageDataUrl = useEditorStore((s) => s.imageDataUrl);
   const width = useEditorStore((s) => s.width);
@@ -39,7 +44,12 @@ export function EditorToolbar({ onClose, mode = "full", onSaveFile }: EditorTool
   const removeSelected = useEditorStore((s) => s.removeSelected);
   const setScanning = useEditorStore((s) => s.setScanning);
   const setPiiHits = useEditorStore((s) => s.setPiiHits);
+  const setLocateNote = useEditorStore((s) => s.setLocateNote);
   const applyAllPii = useEditorStore((s) => s.applyAllPii);
+  const zoomScale = useEditorStore((s) => s.zoomScale);
+  const setZoomScale = useEditorStore((s) => s.setZoomScale);
+  const selectedId = useEditorStore((s) => s.selectedId);
+  const updateAnnotation = useEditorStore((s) => s.updateAnnotation);
 
   useEffect(() => {
     void prewarmOcr();
@@ -86,17 +96,25 @@ export function EditorToolbar({ onClose, mode = "full", onSaveFile }: EditorTool
     if (!imageDataUrl) return;
     setTool("locate");
     setScanning(true);
+    setLocateNote("");
     try {
       const words = await recognizeWords(imageDataUrl);
       const hits = detectPiiFromOcr(words);
-      setPiiHits(hits);
+      if (hits.length === 0) {
+        setPiiHits([]);
+        setLocateNote(words.length === 0 ? "No text found" : "No PII found");
+      } else {
+        setPiiHits(hits);
+        setLocateNote(`Found ${hits.length} item${hits.length === 1 ? "" : "s"}`);
+      }
     } catch (err) {
       console.error(err);
       setPiiHits([]);
+      setLocateNote(err instanceof Error ? err.message : "Locate PII failed");
     } finally {
       setScanning(false);
     }
-  }, [imageDataUrl, setTool, setScanning, setPiiHits]);
+  }, [imageDataUrl, setTool, setScanning, setPiiHits, setLocateNote]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -168,6 +186,7 @@ export function EditorToolbar({ onClose, mode = "full", onSaveFile }: EditorTool
         u: "underline",
         t: "text",
         b: "frost",
+        z: "zoom",
         l: "locate",
       };
       if (map[k]) {
@@ -211,6 +230,38 @@ export function EditorToolbar({ onClose, mode = "full", onSaveFile }: EditorTool
           </button>
         ))}
       </nav>
+
+      {mode === "full" && (
+        <label className="ss-zoom-size">
+          <span>Zoom size</span>
+          <select
+            aria-label="Zoom size"
+            value={zoomScale}
+            onChange={(e) => {
+              const next = Number(e.target.value);
+              setZoomScale(next);
+              const selected = annotations.find((a) => a.id === selectedId);
+              if (!selected || selected.tool !== "zoom") return;
+              const place = magnifierPlacement(
+                selected.x,
+                selected.y,
+                selected.width,
+                selected.height,
+                width,
+                height,
+                next,
+              );
+              updateAnnotation(selected.id, { ...place, scale: next });
+            }}
+          >
+            {ZOOM_SIZES.map((size) => (
+              <option key={size} value={size}>
+                {size}×
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
 
       {mode === "full" && (
         <div className="ss-tool-group ss-colors" aria-label="Style">
@@ -257,6 +308,7 @@ export function EditorToolbar({ onClose, mode = "full", onSaveFile }: EditorTool
         >
           {scanning ? "Scanning…" : "Locate PII"}
         </button>
+        {locateNote && <span className="ss-locate-note">{locateNote}</span>}
         <button
           type="button"
           className="ss-tool ss-warn-soft"
@@ -273,9 +325,9 @@ export function EditorToolbar({ onClose, mode = "full", onSaveFile }: EditorTool
         <button type="button" className="ss-tool ss-primary" title="Ctrl+S" onClick={() => void onSave()}>
           Save
         </button>
-        {onClose && (
-          <button type="button" className="ss-tool ss-ghost" title="Esc" onClick={onClose}>
-            Close
+        {onNewScreenshot && (
+          <button type="button" className="ss-tool ss-primary" title="New screenshot" onClick={onNewScreenshot}>
+            New screenshot
           </button>
         )}
       </div>

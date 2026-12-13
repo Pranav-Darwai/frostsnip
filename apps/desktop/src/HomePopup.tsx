@@ -1,16 +1,14 @@
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { useEffect, useRef, useState } from "react";
-import { DELAY_OPTIONS, formatHotkeyLabel } from "./settings";
-import { attachCrossMonitorDrag } from "./windowDrag";
+import { useEffect, useRef } from "react";
+import { formatHotkeyLabel } from "./settings";
+import { attachCrossMonitorDrag, minimizeAppWindow } from "./windowDrag";
 
 export type CaptureMode = "rectangle" | "fullscreen";
 
 type Props = {
   hotkey: string;
-  defaultDelayMs: number;
   capturing?: boolean;
   onCapture: (mode: CaptureMode) => void;
-  onDemo: () => void;
   onSettings: () => void;
 };
 
@@ -30,66 +28,17 @@ async function closeWindow() {
 
 export function HomePopup({
   hotkey,
-  defaultDelayMs,
   capturing = false,
   onCapture,
-  onDemo,
   onSettings,
 }: Props) {
-  const [delayMs, setDelayMs] = useState(defaultDelayMs);
-  const [countdown, setCountdown] = useState<number | null>(null);
-  const [pendingMode, setPendingMode] = useState<CaptureMode>("rectangle");
-  const [menu, setMenu] = useState<"delay" | "more" | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    setDelayMs(defaultDelayMs);
-  }, [defaultDelayMs]);
 
   useEffect(() => {
     const el = rootRef.current;
     if (!el) return;
     return attachCrossMonitorDrag(el);
   }, []);
-
-  useEffect(() => {
-    if (countdown === null) return;
-    if (countdown <= 0) {
-      setCountdown(null);
-      onCapture(pendingMode);
-      return;
-    }
-    const t = window.setTimeout(() => setCountdown((c) => (c == null ? null : c - 1)), 1000);
-    return () => window.clearTimeout(t);
-  }, [countdown, onCapture, pendingMode]);
-
-  useEffect(() => {
-    const onDoc = (e: MouseEvent) => {
-      if (!rootRef.current?.contains(e.target as Node)) setMenu(null);
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setMenu(null);
-    };
-    document.addEventListener("mousedown", onDoc);
-    document.addEventListener("keydown", onKey);
-    return () => {
-      document.removeEventListener("mousedown", onDoc);
-      document.removeEventListener("keydown", onKey);
-    };
-  }, []);
-
-  const startCapture = (mode: CaptureMode) => {
-    setMenu(null);
-    setPendingMode(mode);
-    if (delayMs > 0) {
-      setCountdown(Math.round(delayMs / 1000));
-      return;
-    }
-    onCapture(mode);
-  };
-
-  const busy = countdown !== null || capturing;
-  const delayLabel = DELAY_OPTIONS.find((d) => d.ms === delayMs)?.label ?? "No delay";
 
   return (
     <div className="fs-shell" ref={rootRef}>
@@ -112,64 +61,24 @@ export function HomePopup({
           <button
             type="button"
             className="fs-primary"
-            onClick={() => startCapture("rectangle")}
-            disabled={busy}
+            onClick={() => onCapture("rectangle")}
+            disabled={capturing}
             title="Drag a rectangle on your screen"
           >
-            {countdown !== null && pendingMode === "rectangle" ? (
-              <span className="fs-count">{countdown}</span>
-            ) : (
-              <RectIcon />
-            )}
-            {capturing && pendingMode === "rectangle"
-              ? "Capturing…"
-              : countdown !== null && pendingMode === "rectangle"
-                ? "Snipping…"
-                : "Rectangle"}
+            <RectIcon />
+            {capturing ? "Capturing…" : "Rectangle"}
           </button>
 
           <button
             type="button"
             className="fs-tool fs-mode-btn"
-            onClick={() => startCapture("fullscreen")}
-            disabled={busy}
+            onClick={() => onCapture("fullscreen")}
+            disabled={capturing}
             title="Capture the full screen"
           >
-            {countdown !== null && pendingMode === "fullscreen" ? (
-              <span className="fs-count fs-count-dark">{countdown}</span>
-            ) : (
-              <FullIcon />
-            )}
-            {capturing && pendingMode === "fullscreen" ? "Capturing…" : "Full screen"}
+            <FullIcon />
+            {capturing ? "Capturing…" : "Full screen"}
           </button>
-        </div>
-
-        <div className="fs-group">
-          <button
-            type="button"
-            className={`fs-tool ${menu === "delay" ? "is-open" : ""}`}
-            onClick={() => setMenu((m) => (m === "delay" ? null : "delay"))}
-          >
-            {delayMs === 0 ? "Delay" : delayLabel}
-            <Chevron />
-          </button>
-          {menu === "delay" && (
-            <div className="fs-menu" role="menu">
-              {DELAY_OPTIONS.map((d) => (
-                <button
-                  key={d.ms}
-                  type="button"
-                  className={delayMs === d.ms ? "is-on" : undefined}
-                  onClick={() => {
-                    setDelayMs(d.ms);
-                    setMenu(null);
-                  }}
-                >
-                  {d.label}
-                </button>
-              ))}
-            </div>
-          )}
         </div>
 
         <div className="fs-flex" title="Drag to move across displays" />
@@ -183,10 +92,7 @@ export function HomePopup({
           className="fs-icon-btn"
           aria-label="Settings"
           title="Settings"
-          onClick={() => {
-            setMenu(null);
-            onSettings();
-          }}
+          onClick={onSettings}
         >
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden>
             <path
@@ -203,42 +109,17 @@ export function HomePopup({
           </svg>
         </button>
 
-        <div className="fs-group">
-          <button
-            type="button"
-            className={`fs-icon-btn ${menu === "more" ? "is-open" : ""}`}
-            aria-label="More"
-            onClick={() => setMenu((m) => (m === "more" ? null : "more"))}
-          >
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden>
-              <circle cx="5" cy="12" r="1.7" />
-              <circle cx="12" cy="12" r="1.7" />
-              <circle cx="19" cy="12" r="1.7" />
-            </svg>
-          </button>
-          {menu === "more" && (
-            <div className="fs-menu fs-menu-end" role="menu">
-              <button
-                type="button"
-                onClick={() => {
-                  setMenu(null);
-                  onDemo();
-                }}
-              >
-                Open sample invoice (offline demo)
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setMenu(null);
-                  onSettings();
-                }}
-              >
-                Settings
-              </button>
-            </div>
-          )}
-        </div>
+        <button
+          type="button"
+          className="fs-icon-btn"
+          aria-label="Minimize"
+          title="Minimize"
+          onClick={() => void minimizeAppWindow()}
+        >
+          <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden>
+            <path d="M2 6.5h8" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+          </svg>
+        </button>
 
         <button
           type="button"
@@ -289,14 +170,6 @@ function FullIcon() {
         strokeWidth="2"
         strokeLinecap="round"
       />
-    </svg>
-  );
-}
-
-function Chevron() {
-  return (
-    <svg className="fs-chevron" width="10" height="10" viewBox="0 0 12 12" aria-hidden>
-      <path d="M3 4.5 6 7.5 9 4.5" stroke="currentColor" strokeWidth="1.5" fill="none" strokeLinecap="round" />
     </svg>
   );
 }

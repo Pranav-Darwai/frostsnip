@@ -1,5 +1,4 @@
 import {
-  ANNOTATION_COLORS,
   detectPiiFromOcr,
   FROST_UNIFORM_INTENSITY,
   frostAnnotationsFromHits,
@@ -27,6 +26,8 @@ export interface EditorState {
   selectedId: string | null;
   piiHits: PiiHit[];
   scanning: boolean;
+  locateNote: string;
+  zoomScale: number;
   frostedBaseUrl: string | null;
   setImage: (dataUrl: string, width: number, height: number) => void;
   setTool: (tool: AnnotationTool) => void;
@@ -40,10 +41,14 @@ export interface EditorState {
   redo: () => void;
   setPiiHits: (hits: PiiHit[]) => void;
   setScanning: (v: boolean) => void;
+  setLocateNote: (note: string) => void;
+  setZoomScale: (zoomScale: number) => void;
+  frostLocatedHits: (hits: PiiHit[]) => number;
   applyPiiHit: (hit: PiiHit) => void;
   applyAllPii: () => void;
   setFrostedBaseUrl: (url: string | null) => void;
   clearAnnotations: () => void;
+  clearImage: () => void;
 }
 
 function commit(annotations: Annotation[], past: Annotation[][]) {
@@ -58,12 +63,14 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   annotations: [],
   past: [],
   future: [],
-  tool: "select",
-  color: ANNOTATION_COLORS[4]!,
+  tool: "frost",
+  color: "#FF3B30",
   strokeWidth: 3,
   selectedId: null,
   piiHits: [],
   scanning: false,
+  locateNote: "",
+  zoomScale: 2.5,
   frostedBaseUrl: null,
 
   setImage: (dataUrl, width, height) =>
@@ -77,6 +84,9 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       future: [],
       piiHits: [],
       selectedId: null,
+      color: "#FF3B30",
+      tool: "frost",
+      locateNote: "",
     }),
 
   setTool: (tool) => set({ tool, selectedId: tool === "select" ? get().selectedId : null }),
@@ -129,6 +139,23 @@ export const useEditorStore = create<EditorState>((set, get) => ({
 
   setPiiHits: (piiHits) => set({ piiHits }),
   setScanning: (scanning) => set({ scanning }),
+  setLocateNote: (locateNote) => set({ locateNote }),
+  setZoomScale: (zoomScale) => set({ zoomScale }),
+  frostLocatedHits: (hits) => {
+    if (hits.length === 0) {
+      set({ piiHits: [], locateNote: "No PII found" });
+      return 0;
+    }
+    const { annotations, past, color } = get();
+    const frosts = frostAnnotationsFromHits(hits, color);
+    set({
+      annotations: [...annotations, ...frosts],
+      piiHits: [],
+      locateNote: `Frosted ${hits.length} item${hits.length === 1 ? "" : "s"}`,
+      ...commit(annotations, past),
+    });
+    return hits.length;
+  },
 
   applyPiiHit: (hit) => {
     const frosts = frostAnnotationsFromHits([hit], get().color);
@@ -153,6 +180,20 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   },
 
   setFrostedBaseUrl: (frostedBaseUrl) => set({ frostedBaseUrl }),
+  clearImage: () =>
+    set({
+      imageDataUrl: null,
+      frostedBaseUrl: null,
+      width: 0,
+      height: 0,
+      annotations: [],
+      past: [],
+      future: [],
+      piiHits: [],
+      selectedId: null,
+      scanning: false,
+      locateNote: "",
+    }),
   clearAnnotations: () => {
     const { annotations, past } = get();
     set({ annotations: [], selectedId: null, ...commit(annotations, past) });

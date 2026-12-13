@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { detectPiiFromOcr, detectPiiInText } from "../src/detectPii";
+import { detectPiiFromOcr, detectPiiInText, repairOcrWords } from "../src/detectPii";
 import { emailBlurRegions, planEmailMask } from "../src/emailMask";
 import { planPhoneMask } from "../src/phoneMask";
 
@@ -107,5 +107,15 @@ describe("detectPiiFromOcr", () => {
     expect(hits).toHaveLength(1);
     expect(hits[0]!.kind).toBe("email");
     expect(hits[0]!.preview).toContain("@snkfbsdkbf.com");
+  });
+
+  it("finds an email when OCR drops the domain dot", () => {
+    const hits = detectPiiFromOcr([
+      { text: "cyberghost3210@gmailcom", bbox: { x: 0, y: 0, width: 180, height: 14 } },
+    ]);
+    expect(hits.some((h) => h.kind === "email")).toBe(true);
+    expect(repairOcrWords([{ text: "jane@examplecom", bbox: { x: 0, y: 0, width: 80, height: 12 } }])[0]!.text).toBe(
+      "jane@example.com",
+    );
   });
 });

@@ -14,6 +14,7 @@ import {
   Text,
   Transformer,
 } from "react-konva";
+import { magnifierPlacement } from "./magnifier";
 import { createFrost, useEditorStore } from "./store";
 
 const IMAGE_ID = "__shot__";
@@ -29,6 +30,11 @@ function useHtmlImage(url: string | null) {
     const image = new window.Image();
     image.onload = () => setImg(image);
     image.src = url;
+    return () => {
+      image.onload = null;
+      image.src = "";
+      setImg(null);
+    };
   }, [url]);
   return img;
 }
@@ -63,6 +69,7 @@ function useFrostedPreview(
       return;
     }
     let cancelled = false;
+    let created: string | null = null;
     const img = new Image();
     img.onload = () => {
       const canvas = document.createElement("canvas");
@@ -82,11 +89,23 @@ function useFrostedPreview(
         })),
       );
       ctx.putImageData(data, 0, 0);
-      if (!cancelled) setUrl(canvas.toDataURL("image/png"));
+      canvas.toBlob((blob) => {
+        canvas.width = 0;
+        canvas.height = 0;
+        if (!blob || cancelled) return;
+        created = URL.createObjectURL(blob);
+        setUrl((prev) => {
+          if (prev && prev !== baseUrl && prev.startsWith("blob:")) URL.revokeObjectURL(prev);
+          return created;
+        });
+      }, "image/png");
     };
     img.src = baseUrl;
     return () => {
       cancelled = true;
+      img.onload = null;
+      img.src = "";
+      if (created && created !== baseUrl) URL.revokeObjectURL(created);
     };
   }, [baseUrl, width, height, frostKey, annotations]);
   return url;
@@ -98,6 +117,7 @@ function AnnotationNode({
   draggable,
   imageWidth,
   imageHeight,
+  image,
   onSelect,
 }: {
   annotation: Annotation;
@@ -105,19 +125,24 @@ function AnnotationNode({
   draggable: boolean;
   imageWidth: number;
   imageHeight: number;
+  image: HTMLImageElement | null;
   onSelect: (e: Konva.KonvaEventObject<MouseEvent | Event>) => void;
 }) {
   const shapeRef = useRef<Konva.Node>(null);
   const trRef = useRef<Konva.Transformer>(null);
 
   useEffect(() => {
-    if (!selected || !trRef.current || !shapeRef.current) return;
+    if (!trRef.current) return;
     if (
+      !selected ||
+      !shapeRef.current ||
       annotation.tool === "frost" ||
       annotation.tool === "pen" ||
       annotation.tool === "arrow" ||
-      annotation.tool === "underline"
+      annotation.tool === "underline" ||
+      annotation.tool === "zoom"
     ) {
+      trRef.current.nodes([]);
       return;
     }
     trRef.current.nodes([shapeRef.current]);
@@ -173,6 +198,73 @@ function AnnotationNode({
         onClick={onSelect}
         onTap={onSelect}
       />
+    );
+  }
+
+  if (annotation.tool === "zoom") {
+    const radius = 10;
+    const w = annotation.destWidth;
+    const h = annotation.destHeight;
+    return (
+      <>
+        <Group
+          x={annotation.destX}
+          y={annotation.destY}
+          onMouseDown={(e) => {
+            e.cancelBubble = true;
+          }}
+          onTouchStart={(e) => {
+            e.cancelBubble = true;
+          }}
+          onClick={onSelect}
+          onTap={onSelect}
+        >
+          <Rect
+            width={w}
+            height={h}
+            cornerRadius={radius}
+            fill="#ffffff"
+            shadowColor="rgba(15,23,42,0.35)"
+            shadowBlur={16}
+            shadowOffsetY={4}
+            shadowOpacity={1}
+          />
+          <Group
+            clipFunc={(ctx) => {
+              ctx.beginPath();
+              ctx.moveTo(radius, 0);
+              ctx.arcTo(w, 0, w, h, radius);
+              ctx.arcTo(w, h, 0, h, radius);
+              ctx.arcTo(0, h, 0, 0, radius);
+              ctx.arcTo(0, 0, w, 0, radius);
+              ctx.closePath();
+            }}
+          >
+            {image && (
+              <KonvaImage
+                image={image}
+                crop={{
+                  x: annotation.x,
+                  y: annotation.y,
+                  width: Math.max(1, annotation.width),
+                  height: Math.max(1, annotation.height),
+                }}
+                width={w}
+                height={h}
+                listening={false}
+              />
+            )}
+          </Group>
+          <Rect
+            width={w}
+            height={h}
+            cornerRadius={radius}
+            stroke={annotation.color}
+            strokeWidth={selected ? 3 : 2.5}
+            listening={false}
+          />
+        </Group>
+      </>
     );
   }
 
@@ -306,6 +398,7 @@ export function EditorCanvas() {
   const pushAnnotation = useEditorStore((s) => s.pushAnnotation);
   const select = useEditorStore((s) => s.select);
   const applyPiiHit = useEditorStore((s) => s.applyPiiHit);
+  const zoomScale = useEditorStore((s) => s.zoomScale);
 
   const img = useHtmlImage(imageDataUrl);
   const previewUrl = useFrostedPreview(imageDataUrl, width, height, annotations);
@@ -326,6 +419,7 @@ export function EditorCanvas() {
     y2?: number;
     points?: number[];
   } | null>(null);
+  const draftRef = useRef<typeof draft>(null);
 
   useEffect(() => {
     const el = wrapRef.current;
@@ -400,6 +494,8 @@ export function EditorCanvas() {
         return;
       }
 
+      if (tool === "zoom" && e.target !== stage && e.target.name() !== IMAGE_ID) return;
+
       setShotSelected(false);
       const local = toLocal(pos);
       if (!inImage(local.x, local.y)) return;
@@ -423,11 +519,15 @@ export function EditorCanvas() {
       }
 
       if (tool === "pen") {
-        setDraft({ kind: "pen", x, y, points: [x, y] });
+        const next = { kind: "pen", x, y, points: [x, y] };
+        draftRef.current = next;
+        setDraft(next);
         return;
       }
 
-      setDraft({ kind: tool, x, y, x2: x, y2: y });
+      const next = { kind: tool, x, y, x2: x, y2: y };
+      draftRef.current = next;
+      setDraft(next);
     },
     [img, tool, toLocal, inImage, clampLocal, select, pushAnnotation, color, strokeWidth],
   );
@@ -441,17 +541,23 @@ export function EditorCanvas() {
       const local = toLocal(pos);
       const { x, y } = clampLocal(local.x, local.y);
       if (draft.kind === "pen") {
-        setDraft({ ...draft, points: [...(draft.points ?? []), x, y] });
+        const next = { ...draft, points: [...(draft.points ?? []), x, y] };
+        draftRef.current = next;
+        setDraft(next);
         return;
       }
-      setDraft({ ...draft, x2: x, y2: y });
+      const next = { ...draft, x2: x, y2: y };
+      draftRef.current = next;
+      setDraft(next);
     },
     [draft, toLocal, clampLocal],
   );
 
   const onPointerUp = useCallback(() => {
-    if (!draft) return;
-    const { kind, x, y, x2 = x, y2 = y, points } = draft;
+    const current = draftRef.current;
+    if (!current) return;
+    draftRef.current = null;
+    const { kind, x, y, x2 = x, y2 = y, points } = current;
     setDraft(null);
 
     if (kind === "pen" && points && points.length >= 4) {
@@ -493,11 +599,28 @@ export function EditorCanvas() {
       return;
     }
 
-    if (kind === "rect" || kind === "frost") {
+    if (kind === "rect" || kind === "frost" || kind === "zoom") {
       const rx = Math.min(x, x2);
       const ry = Math.min(y, y2);
       const rw = Math.abs(x2 - x);
       const rh = Math.abs(y2 - y);
+      if (kind === "zoom") {
+        if (rw < 8 || rh < 8) return;
+        const place = magnifierPlacement(rx, ry, rw, rh, width, height, zoomScale);
+        pushAnnotation({
+          id: uid("zoom"),
+          tool: "zoom",
+          color,
+          strokeWidth: 2,
+          x: rx,
+          y: ry,
+          width: rw,
+          height: rh,
+          scale: zoomScale,
+          ...place,
+        });
+        return;
+      }
       if (rw < 4 || rh < 4) return;
       if (kind === "frost") {
         pushAnnotation(createFrost(rx, ry, rw, rh, color));
@@ -514,7 +637,13 @@ export function EditorCanvas() {
         });
       }
     }
-  }, [draft, pushAnnotation, color, strokeWidth]);
+  }, [pushAnnotation, color, strokeWidth, width, height, zoomScale]);
+
+  useEffect(() => {
+    const up = () => onPointerUp();
+    window.addEventListener("pointerup", up);
+    return () => window.removeEventListener("pointerup", up);
+  }, [onPointerUp]);
 
   const commitShotTransform = useCallback(() => {
     const node = shotRef.current;
@@ -607,9 +736,10 @@ export function EditorCanvas() {
                 draggable={selectedId === a.id && !shotSelected}
                 imageWidth={width}
                 imageHeight={height}
+                image={displayImg}
                 onSelect={(e) => {
                   e.cancelBubble = true;
-                  if (tool === "select" || tool === "text") {
+                  if (tool === "select" || tool === "text" || tool === "zoom") {
                     setShotSelected(false);
                     select(a.id);
                     if (tool === "text") useEditorStore.getState().setTool("select");
@@ -617,7 +747,7 @@ export function EditorCanvas() {
                 }}
               />
             ))}
-            {tool === "locate" &&
+            {piiHits.length > 0 &&
               piiHits.map((hit) => (
                 <React.Fragment key={hit.id}>
                   <Rect
@@ -664,15 +794,15 @@ export function EditorCanvas() {
                 pointerWidth={10}
               />
             )}
-            {draft && (draft.kind === "rect" || draft.kind === "frost") && (
+            {draft && (draft.kind === "rect" || draft.kind === "frost" || draft.kind === "zoom") && (
               <Rect
                 x={Math.min(draft.x, draft.x2 ?? draft.x)}
                 y={Math.min(draft.y, draft.y2 ?? draft.y)}
                 width={Math.abs((draft.x2 ?? draft.x) - draft.x)}
                 height={Math.abs((draft.y2 ?? draft.y) - draft.y)}
                 stroke={draft.kind === "frost" ? "#0d9488" : color}
-                dash={draft.kind === "frost" ? [6, 4] : undefined}
-                fill={draft.kind === "frost" ? "rgba(13,148,136,0.18)" : undefined}
+                dash={draft.kind === "frost" || draft.kind === "zoom" ? [6, 4] : undefined}
+                fill={draft.kind === "frost" ? "rgba(13,148,136,0.18)" : draft.kind === "zoom" ? "rgba(255,59,48,0.08)" : undefined}
                 strokeWidth={strokeWidth}
               />
             )}
@@ -705,6 +835,9 @@ export function EditorCanvas() {
         <p className="ss-canvas-hint">
           {shotSelected ? "Drag to move · corners to resize" : "Click the screenshot to move or resize"}
         </p>
+      )}
+      {tool === "zoom" && (
+        <p className="ss-canvas-hint">Drag over an area to magnify it</p>
       )}
     </div>
   );

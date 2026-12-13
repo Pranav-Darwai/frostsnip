@@ -86,11 +86,3 @@ export function hotkeyFromEvent(e: KeyboardEvent): string | null {
   if (parts.length < 2) return null;
   return parts.join("+");
 }
-
-export const DELAY_OPTIONS = [
-  { label: "No delay", ms: 0 },
-  { label: "1 second", ms: 1000 },
-  { label: "3 seconds", ms: 3000 },
-  { label: "5 seconds", ms: 5000 },
-  { label: "10 seconds", ms: 10000 },
-] as const;

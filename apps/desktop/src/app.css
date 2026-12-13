@@ -259,18 +259,19 @@ body.overlay-mode #root {
   position: absolute;
   top: calc(100% + 6px);
   left: 0;
-  min-width: 168px;
+  min-width: 220px;
+  z-index: 50;
   padding: 4px;
   border-radius: 8px;
   background: #fff;
   border: 1px solid var(--fs-line);
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.14);
-  z-index: 40;
 }
 
 .fs-menu-end {
   left: auto;
   right: 0;
+  min-width: 240px;
 }
 
 .fs-menu button {
@@ -433,6 +434,37 @@ body.overlay-mode #root {
   font-weight: 600;
 }
 
+.fs-settings-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.fs-win-btn {
+  appearance: none;
+  width: 32px;
+  height: 32px;
+  border: 1px solid rgba(0, 0, 0, 0.14);
+  border-radius: 6px;
+  background: #fff;
+  color: #1c1c1c;
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.theme-dark .fs-win-btn {
+  background: #3a3a3a;
+  border-color: rgba(255, 255, 255, 0.2);
+  color: #f3f3f3;
+}
+
+.fs-win-close:hover {
+  background: #e81123;
+  border-color: #e81123;
+  color: #fff;
+}
+
 .fs-settings-body {
   flex: 1;
   overflow: auto;
@@ -511,12 +543,25 @@ body.overlay-mode #root {
   border-radius: 8px;
   border: 1px solid rgba(0, 0, 0, 0.12);
   background: #f3f3f3;
+  color: #1c1c1c;
+}
+
+.theme-dark .fs-hotkey-row kbd {
+  background: #1e1e1e;
+  border-color: rgba(255, 255, 255, 0.16);
+  color: #f3f3f3;
 }
 
 .fs-hotkey-row kbd.is-recording {
   border-color: #00786f;
   color: #00786f;
   background: rgba(0, 120, 111, 0.08);
+}
+
+.theme-dark .fs-hotkey-row kbd.is-recording {
+  border-color: #3dbaaf;
+  color: #7ee0d6;
+  background: rgba(0, 120, 111, 0.22);
 }
 
 .fs-segment {

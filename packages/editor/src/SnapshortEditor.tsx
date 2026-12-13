@@ -13,6 +13,8 @@ export interface SnapshortEditorProps {
   onClose?: () => void;
   autoLocate?: boolean;
   onSaveFile?: (dataUrl: string, filename: string) => Promise<void>;
+  onMinimize?: () => void;
+  onNewScreenshot?: () => void;
 }
 
 export function SnapshortEditor({
@@ -23,6 +25,8 @@ export function SnapshortEditor({
   onClose,
   autoLocate = false,
   onSaveFile,
+  onMinimize,
+  onNewScreenshot,
 }: SnapshortEditorProps) {
   const setImage = useEditorStore((s) => s.setImage);
   const current = useEditorStore((s) => s.imageDataUrl);
@@ -54,10 +58,20 @@ export function SnapshortEditor({
       try {
         const words = await recognizeWords(current);
         if (cancelled) return;
-        setPiiHits(detectPiiFromOcr(words));
+        const hits = detectPiiFromOcr(words);
+        if (hits.length === 0) {
+          setPiiHits([]);
+          useEditorStore.getState().setLocateNote(words.length === 0 ? "No text found" : "No PII found");
+        } else {
+          setPiiHits(hits);
+          useEditorStore.getState().setLocateNote(`Found ${hits.length} item${hits.length === 1 ? "" : "s"}`);
+        }
       } catch (err) {
         console.error(err);
-        if (!cancelled) setPiiHits([]);
+        if (!cancelled) {
+          setPiiHits([]);
+          useEditorStore.getState().setLocateNote(err instanceof Error ? err.message : "Locate PII failed");
+        }
       } finally {
         if (!cancelled) setScanning(false);
       }
@@ -71,7 +85,13 @@ export function SnapshortEditor({
 
   return (
     <div className={`ss-editor ss-mode-${mode}`}>
-      <EditorToolbar mode={mode} onClose={onClose} onSaveFile={onSaveFile} />
+      <EditorToolbar
+        mode={mode}
+        onClose={onClose}
+        onSaveFile={onSaveFile}
+        onMinimize={onMinimize}
+        onNewScreenshot={onNewScreenshot}
+      />
       <div className="ss-workspace">
         <EditorCanvas />
         <PiiChipRail />

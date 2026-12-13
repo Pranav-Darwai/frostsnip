@@ -1,4 +1,4 @@
-import { SnapshortEditor } from "@snapshort/editor";
+import { SnapshortEditor, useEditorStore } from "@snapshort/editor";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { LogicalSize, PhysicalPosition, PhysicalSize } from "@tauri-apps/api/dpi";
 import { cursorPosition, getCurrentWindow } from "@tauri-apps/api/window";
@@ -18,8 +18,8 @@ import { restoreHomePos } from "./windowDrag";
 
 type View = "home" | "overlay" | "editor" | "settings";
 
-const HOME_SIZE = { width: 640, height: 72 };
-const SETTINGS_SIZE = { width: 520, height: 640 };
+const HOME_SIZE = { width: 560, height: 72 };
+const SETTINGS_SIZE = { width: 560, height: 640 };
 const EDITOR_SIZE = { width: 1280, height: 860 };
 const DEFAULT_HOTKEY = "CommandOrControl+Shift+F";
 
@@ -55,6 +55,7 @@ async function sizeHomeWindow(alwaysOnTop: boolean) {
   await win.setDecorations(false);
   await win.setResizable(false);
   await win.setMaximizable(false);
+  await win.setMinimizable(true);
   await win.setAlwaysOnTop(alwaysOnTop);
   await win.setSize(new LogicalSize(HOME_SIZE.width, HOME_SIZE.height));
   // Restore last drag position (works across displays); center only on first run
@@ -71,9 +72,10 @@ async function sizeSettingsWindow() {
   if (!isTauri()) return;
   const win = getCurrentWindow();
   await win.setFullscreen(false);
-  await win.setDecorations(true);
+  await win.setDecorations(false);
   await win.setResizable(true);
   await win.setMaximizable(false);
+  await win.setMinimizable(true);
   await win.setAlwaysOnTop(false);
   await win.setSize(new LogicalSize(SETTINGS_SIZE.width, SETTINGS_SIZE.height));
   await win.center();
@@ -103,6 +105,7 @@ async function sizeEditorWindow() {
   await win.setDecorations(true);
   await win.setResizable(true);
   await win.setMaximizable(true);
+  await win.setMinimizable(true);
   await win.setAlwaysOnTop(false);
   await win.setSize(new LogicalSize(EDITOR_SIZE.width, EDITOR_SIZE.height));
   await win.center();
@@ -151,10 +154,31 @@ async function registerCaptureHotkey(
   return null;
 }
 
-function cropLossless(
+function revokeIfBlob(url?: string | null) {
+  if (url?.startsWith("blob:")) URL.revokeObjectURL(url);
+}
+
+function canvasToBlobUrl(canvas: HTMLCanvasElement): Promise<string> {
+  return new Promise((resolve, reject) => {
+    canvas.toBlob((blob) => {
+      canvas.width = 0;
+      canvas.height = 0;
+      if (!blob) reject(new Error("Could not encode the screenshot"));
+      else resolve(URL.createObjectURL(blob));
+    }, "image/png");
+  });
+}
+
+async function bytesToBlobUrl(raw: ArrayBuffer | Uint8Array | number[]): Promise<string> {
+  const bytes = raw instanceof ArrayBuffer ? raw : Uint8Array.from(raw as ArrayLike<number>);
+  const blob = new Blob([bytes], { type: "image/png" });
+  return URL.createObjectURL(blob);
+}
+
+async function cropLossless(
   source: HTMLImageElement,
   region: { x: number; y: number; width: number; height: number },
-): { dataUrl: string; width: number; height: number } {
+): Promise<{ dataUrl: string; width: number; height: number }> {
   const x = Math.max(0, Math.round(region.x));
   const y = Math.max(0, Math.round(region.y));
   const width = Math.max(1, Math.round(region.width));
@@ -166,34 +190,7 @@ function cropLossless(
   if (!ctx) throw new Error("2d unavailable");
   ctx.imageSmoothingEnabled = false;
   ctx.drawImage(source, x, y, width, height, 0, 0, width, height);
-  return { dataUrl: canvas.toDataURL("image/png"), width, height };
-}
-
-function openDemoShot() {
-  const canvas = document.createElement("canvas");
-  canvas.width = 1100;
-  canvas.height = 640;
-  const ctx = canvas.getContext("2d")!;
-  ctx.fillStyle = "#ffffff";
-  ctx.fillRect(0, 0, 1100, 640);
-  ctx.fillStyle = "#0f172a";
-  ctx.font = "700 26px Fraunces, Georgia, serif";
-  ctx.fillText("Customer invoice", 48, 64);
-  ctx.font = "500 16px DM Sans, sans-serif";
-  ctx.fillStyle = "#334155";
-  const lines = [
-    "Name Jane Rivera",
-    "Email: abcdefghsdbfksbdf@snkfbsdkbf.com",
-    "Phone: +1 (415) 555-2671",
-    "Aadhaar: 2345 6789 0123",
-    "PAN: ABCDE1234F",
-    "IFSC: HDFC0001234",
-    "Card: 4111 1111 1111 1111",
-    "CVV 123",
-    "Address: 221B Baker Street, London",
-  ];
-  lines.forEach((line, i) => ctx.fillText(line, 48, 120 + i * 36));
-  return { dataUrl: canvas.toDataURL("image/png"), width: 1100, height: 640 };
+  return { dataUrl: await canvasToBlobUrl(canvas), width, height };
 }
 
 export default function App() {
@@ -216,9 +213,16 @@ export default function App() {
   }, [settings.theme]);
 
   useEffect(() => {
-    if (view === "home") void sizeHomeWindow(settings.alwaysOnTop);
-    if (view === "settings") void sizeSettingsWindow();
-    if (view === "editor") void sizeEditorWindow();
+    const run = async () => {
+      try {
+        if (view === "home" && !captureLock.current) await sizeHomeWindow(settings.alwaysOnTop);
+        if (view === "settings") await sizeSettingsWindow();
+        if (view === "editor") await sizeEditorWindow();
+      } catch (err) {
+        console.error("[frostsnip] window resize failed", err);
+      }
+    };
+    void run();
   }, [view, settings.alwaysOnTop]);
 
   const beginCapture = useCallback(
@@ -228,8 +232,15 @@ export default function App() {
       setCapturing(true);
 
       // Always start a fresh live snip - never reuse previous / demo shot
-      setShot(null);
-      setFullFrame(null);
+      setShot((prev) => {
+        revokeIfBlob(prev?.dataUrl);
+        return null;
+      });
+      setFullFrame((prev) => {
+        revokeIfBlob(prev?.dataUrl);
+        return null;
+      });
+      useEditorStore.getState().clearImage();
 
       if (!isTauri()) {
         captureLock.current = false;
@@ -257,20 +268,39 @@ export default function App() {
         } catch {
           /* continue - still try capture */
         }
-        // Let the window fully disappear before grabbing the screen
-        await sleep(280);
+        // Wait until the bar is actually gone, then give the compositor time to repaint.
+        for (let i = 0; i < 12; i++) {
+          try {
+            if (!(await win.isVisible())) break;
+          } catch {
+            break;
+          }
+          try {
+            await win.hide();
+          } catch {
+            /* retry */
+          }
+          await sleep(40);
+        }
+        await sleep(220);
+        try {
+          await win.hide();
+        } catch {
+          /* already hidden */
+        }
+        await sleep(80);
 
         const result = await invoke<{
-          png_base64: string;
           width: number;
           height: number;
           origin_x: number;
           origin_y: number;
         }>("capture_fullscreen", {
-          cursor_x: cursorX,
-          cursor_y: cursorY,
+          cursor_x: cursorX ?? null,
+          cursor_y: cursorY ?? null,
         });
-        const dataUrl = `data:image/png;base64,${result.png_base64}`;
+        const png = await invoke<ArrayBuffer | Uint8Array | number[]>("take_capture_png");
+        const dataUrl = await bytesToBlobUrl(png);
         const width = result.width;
         const height = result.height;
 
@@ -345,22 +375,44 @@ export default function App() {
       document.body.classList.remove("overlay-mode");
 
       if (!region || !fullFrame) {
-        setFullFrame(null);
+        setFullFrame((prev) => {
+          revokeIfBlob(prev?.dataUrl);
+          return null;
+        });
         setView("home");
         return;
       }
 
-      const img = new Image();
-      await new Promise<void>((res, rej) => {
-        img.onload = () => res();
-        img.onerror = () => rej(new Error("frame load failed"));
-        img.src = fullFrame.dataUrl;
-      });
+      try {
+        const img = new Image();
+        await new Promise<void>((res, rej) => {
+          img.onload = () => res();
+          img.onerror = () => rej(new Error("frame load failed"));
+          img.src = fullFrame.dataUrl;
+        });
 
-      const cropped = cropLossless(img, region);
-      setFullFrame(null);
-      setShot(cropped);
-      setView("editor");
+        const cropped = await cropLossless(img, region);
+        img.src = "";
+        setFullFrame((prev) => {
+          revokeIfBlob(prev?.dataUrl);
+          return null;
+        });
+        setShot((prev) => {
+          revokeIfBlob(prev?.dataUrl);
+          return cropped;
+        });
+        setView("editor");
+      } catch (err) {
+        console.error("[frostsnip] crop failed", err);
+        setFullFrame((prev) => {
+          revokeIfBlob(prev?.dataUrl);
+          return null;
+        });
+        setView("home");
+        window.alert(
+          `Could not finish the screenshot.\n\n${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
     },
     [fullFrame],
   );
@@ -401,8 +453,20 @@ export default function App() {
         mode="full"
         autoLocate={settings.autoLocatePii}
         onSaveFile={isTauri() ? savePngWithDialog : undefined}
+        onNewScreenshot={() => {
+          setShot((prev) => {
+            revokeIfBlob(prev?.dataUrl);
+            return null;
+          });
+          useEditorStore.getState().clearImage();
+          void beginCapture("rectangle");
+        }}
         onClose={() => {
-          setShot(null);
+          setShot((prev) => {
+            revokeIfBlob(prev?.dataUrl);
+            return null;
+          });
+          useEditorStore.getState().clearImage();
           setView("home");
         }}
       />
@@ -412,13 +476,8 @@ export default function App() {
   return (
     <HomePopup
       hotkey={hotkeyLabel}
-      defaultDelayMs={settings.defaultDelayMs}
       capturing={capturing}
       onCapture={(mode) => void beginCapture(mode)}
-      onDemo={() => {
-        setShot(openDemoShot());
-        setView("editor");
-      }}
       onSettings={() => setView("settings")}
     />
   );

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
+import { minimizeAppWindow } from "./windowDrag";
 import {
-  DELAY_OPTIONS,
   formatHotkeyLabel,
   hotkeyFromEvent,
   type FrostsnipSettings,
@@ -55,10 +55,24 @@ export function SettingsPage({ settings, onChange, onBack, onTestCapture }: Prop
         <button type="button" className="fs-link" onClick={onBack}>
           ← Back
         </button>
-        <h1>Settings</h1>
-        <button type="button" className="fs-primary-sm" onClick={save}>
-          Save
-        </button>
+        <h1 data-tauri-drag-region>Settings</h1>
+        <div className="fs-settings-actions">
+          <button type="button" className="fs-primary-sm" onClick={save}>
+            Save
+          </button>
+          <button
+            type="button"
+            className="fs-win-btn"
+            aria-label="Minimize"
+            title="Minimize"
+            onClick={() => void minimizeAppWindow()}
+          >
+            &#8211;
+          </button>
+          <button type="button" className="fs-win-btn fs-win-close" aria-label="Close" title="Back" onClick={onBack}>
+            &#10005;
+          </button>
+        </div>
       </header>
 
       <div className="fs-settings-body">
@@ -78,25 +92,6 @@ export function SettingsPage({ settings, onChange, onBack, onTestCapture }: Prop
             </div>
           </label>
 
-          <label className="fs-field">
-            <span>Default delay</span>
-            <select
-              value={draft.defaultDelayMs}
-              onChange={(e) => patch("defaultDelayMs", Number(e.target.value))}
-            >
-              {DELAY_OPTIONS.map((d) => (
-                <option key={d.ms} value={d.ms}>
-                  {d.label}
-                </option>
-              ))}
-            </select>
-          </label>
-
-          <Toggle
-            label="Show countdown before capture"
-            checked={draft.showCountdown}
-            onChange={(v) => patch("showCountdown", v)}
-          />
           <Toggle
             label="Auto Locate PII after snip"
             checked={draft.autoLocatePii}

@@ -1,9 +1,16 @@
 import { PhysicalPosition } from "@tauri-apps/api/dpi";
-import { cursorPosition, getCurrentWindow } from "@tauri-apps/api/window";
+import { availableMonitors, cursorPosition, getCurrentWindow } from "@tauri-apps/api/window";
 
 const POS_KEY = "frostsnip.homePos.v1";
 
 const isTauri = () => typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+
+export async function minimizeAppWindow(): Promise<void> {
+  if (!isTauri()) return;
+  const win = getCurrentWindow();
+  await win.setMinimizable(true);
+  await win.minimize();
+}
 
 export type SavedPos = { x: number; y: number };
 
@@ -38,6 +45,15 @@ export async function restoreHomePos(): Promise<boolean> {
   const saved = loadSavedHomePos();
   if (!saved) return false;
   try {
+    const monitors = await availableMonitors();
+    const visible = monitors.some((m) => {
+      const left = m.position.x;
+      const top = m.position.y;
+      const right = left + m.size.width;
+      const bottom = top + m.size.height;
+      return saved.x + 40 > left && saved.x < right - 40 && saved.y + 20 > top && saved.y < bottom - 20;
+    });
+    if (monitors.length > 0 && !visible) return false;
     await getCurrentWindow().setPosition(new PhysicalPosition(saved.x, saved.y));
     return true;
   } catch {

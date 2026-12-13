@@ -82,6 +82,7 @@ export type AnnotationTool =
   | "underline"
   | "text"
   | "frost"
+  | "zoom"
   | "locate";
 
 export type AnnotationColor =
@@ -149,6 +150,19 @@ export interface TextAnnotation extends BaseAnnotation {
   fontSize: number;
 }
 
+export interface ZoomAnnotation extends BaseAnnotation {
+  tool: "zoom";
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  destX: number;
+  destY: number;
+  destWidth: number;
+  destHeight: number;
+  scale: number;
+}
+
 export interface FrostAnnotation extends BaseAnnotation {
   tool: "frost";
   x: number;
@@ -167,6 +181,7 @@ export type Annotation =
   | RectAnnotation
   | UnderlineAnnotation
   | TextAnnotation
+  | ZoomAnnotation
   | FrostAnnotation;
 
 export interface EditorDocument {

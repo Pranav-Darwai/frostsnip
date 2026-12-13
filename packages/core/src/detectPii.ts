@@ -346,8 +346,100 @@ function mergeCardHits(existing: PiiHit[], cards: PiiHit[]): PiiHit[] {
   return out;
 }
 
+const EMAIL_TLDS = "com|net|org|edu|gov|io|in|co|uk|ai|app|dev|info|me";
+
+function repairEmailToken(text: string): string {
+  let next = text.replace(/,/g, (match, offset, whole) => {
+    const around = whole.slice(Math.max(0, offset - 12), offset + 8);
+    return around.includes("@") ? "." : match;
+  });
+  next = next.replace(
+    new RegExp(`@([a-z0-9-]+)\\.?(${EMAIL_TLDS})$`, "i"),
+    (_all, domain: string, tld: string) => `@${domain.replace(/\.$/, "")}.${tld}`,
+  );
+  next = next.replace(
+    new RegExp(`@([a-z0-9-]+)(${EMAIL_TLDS})$`, "i"),
+    "@$1.$2",
+  );
+  return next;
+}
+
+function unionWordBox(a: OcrWord, b: OcrWord): OcrWord["bbox"] {
+  const x = Math.min(a.bbox.x, b.bbox.x);
+  const y = Math.min(a.bbox.y, b.bbox.y);
+  const right = Math.max(a.bbox.x + a.bbox.width, b.bbox.x + b.bbox.width);
+  const bottom = Math.max(a.bbox.y + a.bbox.height, b.bbox.y + b.bbox.height);
+  return { x, y, width: Math.max(1, right - x), height: Math.max(1, bottom - y) };
+}
+
+/** Fix emails that OCR splits or reads without the domain dot. */
+export function repairOcrWords(words: OcrWord[]): OcrWord[] {
+  const repaired = words.map((word) => ({
+    ...word,
+    bbox: { ...word.bbox },
+    text: repairEmailToken(word.text),
+  }));
+  const merged: OcrWord[] = [];
+  for (let i = 0; i < repaired.length; i++) {
+    const current = repaired[i]!;
+    const next = repaired[i + 1];
+    const after = repaired[i + 2];
+    if (
+      next &&
+      new RegExp(`@[a-z0-9-]+$`, "i").test(current.text) &&
+      new RegExp(`^(${EMAIL_TLDS})$`, "i").test(next.text)
+    ) {
+      merged.push({
+        ...current,
+        text: repairEmailToken(`${current.text}.${next.text}`),
+        bbox: unionWordBox(current, next),
+      });
+      i += 1;
+      continue;
+    }
+    if (next && /@$/.test(current.text) && /^[a-z0-9.-]+$/i.test(next.text)) {
+      merged.push({
+        ...current,
+        text: repairEmailToken(current.text + next.text),
+        bbox: unionWordBox(current, next),
+      });
+      i += 1;
+      continue;
+    }
+    if (
+      next &&
+      after &&
+      /@$/.test(current.text) === false &&
+      current.text.includes("@") &&
+      next.text === "." &&
+      /^[a-z]{2,}$/i.test(after.text)
+    ) {
+      merged.push({
+        ...current,
+        text: `${current.text}.${after.text}`,
+        bbox: unionWordBox(current, after),
+      });
+      i += 2;
+      continue;
+    }
+    if (next && current.text === "@" && /^[a-z0-9.-]+$/i.test(next.text) && merged.length > 0) {
+      const prev = merged.pop()!;
+      merged.push({
+        ...prev,
+        text: repairEmailToken(`${prev.text}@${next.text}`),
+        bbox: unionWordBox(prev, next),
+      });
+      i += 1;
+      continue;
+    }
+    merged.push(current);
+  }
+  return merged;
+}
+
 export function detectPiiFromOcr(words: OcrWord[]): PiiHit[] {
   if (words.length === 0) return [];
+  words = repairOcrWords(words);
   const { text, charToWord } = stitchOcrWords(words);
   const found = detectPiiInText(text);
   const hits: PiiHit[] = [];

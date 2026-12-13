@@ -3,16 +3,41 @@ use image::{ImageFormat, RgbaImage};
 use serde::Serialize;
 use std::io::Cursor;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
 use tauri::{
     menu::{Menu, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
-    Manager, RunEvent,
+    ipc::Response,
+    Manager, RunEvent, WindowEvent,
 };
 use xcap::Monitor;
 
+static QUITTING: AtomicBool = AtomicBool::new(false);
+
+/// Keep the frostSnip window out of screen captures, including its own snips.
+#[cfg(windows)]
+fn exclude_window_from_capture(window: &tauri::WebviewWindow) {
+    let Ok(hwnd) = window.hwnd() else {
+        return;
+    };
+    #[link(name = "user32")]
+    extern "system" {
+        fn SetWindowDisplayAffinity(hwnd: isize, affinity: u32) -> i32;
+    }
+    const WDA_EXCLUDEFROMCAPTURE: u32 = 0x0000_0011;
+    unsafe {
+        SetWindowDisplayAffinity(hwnd.0 as isize, WDA_EXCLUDEFROMCAPTURE);
+    }
+}
+
+#[cfg(not(windows))]
+fn exclude_window_from_capture(_window: &tauri::WebviewWindow) {}
+
+struct CaptureStore(Mutex<Option<Vec<u8>>>);
+
 #[derive(Serialize)]
 struct CaptureResult {
-    png_base64: String,
     width: u32,
     height: u32,
     /// Monitor origin in physical pixels
@@ -72,9 +97,10 @@ fn pick_monitor<'a>(
         .or_else(|| monitors.first())
 }
 
-/// Capture only the monitor under the cursor (like Win+Shift+S on that display).
-#[tauri::command]
-fn capture_fullscreen(cursor_x: Option<i32>, cursor_y: Option<i32>) -> Result<CaptureResult, String> {
+fn capture_png(
+    cursor_x: Option<i32>,
+    cursor_y: Option<i32>,
+) -> Result<(Vec<u8>, CaptureResult), String> {
     let monitors = Monitor::all().map_err(|e| e.to_string())?;
     if monitors.is_empty() {
         return Err("No monitor found".to_string());
@@ -89,6 +115,9 @@ fn capture_fullscreen(cursor_x: Option<i32>, cursor_y: Option<i32>) -> Result<Ca
     let image = monitor.capture_image().map_err(|e| e.to_string())?;
     let width = image.width();
     let height = image.height();
+    if width == 0 || height == 0 {
+        return Err("Captured an empty screen".to_string());
+    }
 
     let rgba: RgbaImage = RgbaImage::from_raw(width, height, image.into_raw())
         .ok_or_else(|| "bad image buffer".to_string())?;
@@ -98,14 +127,40 @@ fn capture_fullscreen(cursor_x: Option<i32>, cursor_y: Option<i32>) -> Result<Ca
         .write_to(&mut Cursor::new(&mut png_bytes), ImageFormat::Png)
         .map_err(|e| e.to_string())?;
 
-    Ok(CaptureResult {
-        png_base64: STANDARD.encode(png_bytes),
-        width,
-        height,
-        origin_x,
-        origin_y,
-        scale_factor,
-    })
+    Ok((
+        png_bytes,
+        CaptureResult {
+            width,
+            height,
+            origin_x,
+            origin_y,
+            scale_factor,
+        },
+    ))
+}
+
+/// Capture only the monitor under the cursor (like Win+Shift+S on that display).
+/// PNG bytes stay in native memory until the frontend reads them, so the IPC
+/// payload is not expanded into a large base64 string.
+#[tauri::command]
+async fn capture_fullscreen(
+    state: tauri::State<'_, CaptureStore>,
+    cursor_x: Option<i32>,
+    cursor_y: Option<i32>,
+) -> Result<CaptureResult, String> {
+    let (png_bytes, meta) = tauri::async_runtime::spawn_blocking(move || capture_png(cursor_x, cursor_y))
+        .await
+        .map_err(|e| format!("Capture task failed: {e}"))??;
+    let mut slot = state.0.lock().unwrap_or_else(|p| p.into_inner());
+    *slot = Some(png_bytes);
+    Ok(meta)
+}
+
+#[tauri::command]
+fn take_capture_png(state: tauri::State<'_, CaptureStore>) -> Result<Response, String> {
+    let mut slot = state.0.lock().unwrap_or_else(|p| p.into_inner());
+    let bytes = slot.take().ok_or_else(|| "No capture is ready".to_string())?;
+    Ok(Response::new(bytes))
 }
 
 /// Write a PNG from a base64 payload to a user-chosen path (Save dialog).
@@ -159,9 +214,54 @@ fn fire_capture(app: &tauri::AppHandle) {
     }
 }
 
+/// Windows remembers every tray registration under Control Panel\NotifyIconSettings.
+/// Older builds registered two icons (config tray + code tray), and each new uID
+/// left another entry. The "Show icons" / notification-area list then shows
+/// frostSnip twice. Drop those history rows before the single live icon is added.
+#[cfg(windows)]
+fn clear_notify_icon_history() {
+    use winreg::enums::*;
+    use winreg::RegKey;
+
+    let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+    let Ok(key) = hkcu.open_subkey_with_flags(
+        r"Control Panel\NotifyIconSettings",
+        KEY_READ | KEY_WRITE,
+    ) else {
+        return;
+    };
+
+    let mut stale = Vec::new();
+    for name in key.enum_keys().flatten() {
+        let Ok(sub) = key.open_subkey(&name) else {
+            continue;
+        };
+        let Ok(path) = sub.get_value::<String, _>("ExecutablePath") else {
+            continue;
+        };
+        let lower = path.replace('/', "\\").to_ascii_lowercase();
+        if lower.ends_with("\\frostsnip.exe") {
+            stale.push(name);
+        }
+    }
+
+    for name in stale {
+        let _ = key.delete_subkey_all(&name);
+    }
+}
+
+#[cfg(not(windows))]
+fn clear_notify_icon_history() {}
+
+fn quit_app(app: &tauri::AppHandle) {
+    QUITTING.store(true, Ordering::SeqCst);
+    app.exit(0);
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .manage(CaptureStore(Mutex::new(None)))
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             focus_main(app);
         }))
@@ -211,16 +311,20 @@ pub fn run() {
             let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
             let menu = Menu::with_items(app, &[&show, &quit])?;
 
+            clear_notify_icon_history();
+            if let Some(window) = app.get_webview_window("main") {
+                exclude_window_from_capture(&window);
+            }
+
             // One tray only (do not also set app.trayIcon in tauri.conf.json).
-            let tray = TrayIconBuilder::with_id("frostsnip")
-                .icon(app.default_window_icon().unwrap().clone())
+            let mut builder = TrayIconBuilder::with_id("frostsnip")
                 .menu(&menu)
                 .show_menu_on_left_click(false)
                 .tooltip("frostSnip - Ctrl+Shift+F")
                 .on_menu_event(|app, event| match event.id.as_ref() {
                     "quit" => {
                         // Force a real exit so Windows removes the tray icon.
-                        app.exit(0);
+                        quit_app(app);
                     }
                     "capture" => {
                         fire_capture(app);
@@ -236,26 +340,53 @@ pub fn run() {
                     {
                         focus_main(tray.app_handle());
                     }
-                })
-                .build(app)?;
-            // Keep the handle alive for the process lifetime.
-            app.manage(tray);
+                });
+            if let Some(icon) = app.default_window_icon() {
+                builder = builder.icon(icon.clone());
+            }
+            match builder.build(app) {
+                Ok(tray) => {
+                    // Keep the handle alive for the process lifetime.
+                    app.manage(tray);
+                }
+                Err(err) => {
+                    eprintln!("[frostsnip] tray unavailable ({err})");
+                }
+            }
 
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![capture_fullscreen, save_png_bytes])
+        .on_window_event(|window, event| {
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                // Closing the editor or settings window must hide to tray.
+                // Destroying the only window leaves a dead process that looks crashed.
+                if !QUITTING.load(Ordering::SeqCst) {
+                    api.prevent_close();
+                    let _ = window.hide();
+                }
+            }
+        })
+        .invoke_handler(tauri::generate_handler![
+            capture_fullscreen,
+            take_capture_png,
+            save_png_bytes
+        ])
         .build(tauri::generate_context!())
         .expect("error while building frostSnip")
         .run(|app, event| {
             if let RunEvent::ExitRequested { api, code, .. } = &event {
                 // Closing the window should hide to tray, not quit.
                 // Quitting via tray menu uses exit(0) and code is Some(0).
-                if code.is_none() {
+                if code.is_none() && !QUITTING.load(Ordering::SeqCst) {
                     api.prevent_exit();
                     if let Some(win) = app.get_webview_window("main") {
                         let _ = win.hide();
                     }
                 }
+            }
+            if let RunEvent::Exit = &event {
+                // Dropping the tray here removes the Windows icon before process teardown.
+                let _ = app.remove_tray_by_id("frostsnip");
             }
         });
 }

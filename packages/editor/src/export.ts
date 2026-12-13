@@ -58,6 +58,36 @@ export async function exportStagePng(
         layer.draw();
         const overlay = temp.toCanvas();
         ex.drawImage(overlay, 0, 0);
+        for (const a of annotations) {
+          if (a.tool !== "zoom") continue;
+          const radius = 10;
+          ex.save();
+          ex.beginPath();
+          ex.moveTo(a.destX + radius, a.destY);
+          ex.arcTo(a.destX + a.destWidth, a.destY, a.destX + a.destWidth, a.destY + a.destHeight, radius);
+          ex.arcTo(a.destX + a.destWidth, a.destY + a.destHeight, a.destX, a.destY + a.destHeight, radius);
+          ex.arcTo(a.destX, a.destY + a.destHeight, a.destX, a.destY, radius);
+          ex.arcTo(a.destX, a.destY, a.destX + a.destWidth, a.destY, radius);
+          ex.closePath();
+          ex.clip();
+          ex.fillStyle = "#ffffff";
+          ex.fill();
+          ex.imageSmoothingEnabled = true;
+          ex.imageSmoothingQuality = "high";
+          ex.drawImage(img, a.x, a.y, a.width, a.height, a.destX, a.destY, a.destWidth, a.destHeight);
+          ex.restore();
+
+          ex.beginPath();
+          ex.moveTo(a.destX + radius, a.destY);
+          ex.arcTo(a.destX + a.destWidth, a.destY, a.destX + a.destWidth, a.destY + a.destHeight, radius);
+          ex.arcTo(a.destX + a.destWidth, a.destY + a.destHeight, a.destX, a.destY + a.destHeight, radius);
+          ex.arcTo(a.destX, a.destY + a.destHeight, a.destX, a.destY, radius);
+          ex.arcTo(a.destX, a.destY, a.destX + a.destWidth, a.destY, radius);
+          ex.closePath();
+          ex.strokeStyle = a.color;
+          ex.lineWidth = 2.5;
+          ex.stroke();
+        }
         temp.destroy();
         container.remove();
         resolve(exportCanvas.toDataURL("image/png"));
