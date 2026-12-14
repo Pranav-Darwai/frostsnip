@@ -40,7 +40,7 @@ python -m twine upload dist/*
 
 Upload the Windows NSIS installer to GitHub Releases as:
 
-`frostSnip_0.1.0_x64-setup.exe`
+`frostSnip_2.0.0_x64-setup.exe`
 
 ## Not for the browser extension
 

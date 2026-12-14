@@ -1,6 +1,6 @@
 [package]
 name = "frostsnip"
-version = "0.1.0"
+version = "2.0.0"
 description = "Frostsnip - privacy-first snipping tool with automatic PII frost"
 authors = ["Frostsnip"]
 edition = "2021"

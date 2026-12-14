@@ -20,7 +20,7 @@ Live packages:
 
 ## A. Desktop app (Windows setup)
 
-1. Download `frostSnip_0.1.0_x64-setup.exe` from [Releases](https://github.com/Pranav-Darwai/frostsnip/releases/tag/v0.1.0)
+1. Download `frostSnip_2.0.0_x64-setup.exe` from [Releases](https://github.com/Pranav-Darwai/frostsnip/releases/tag/v2.0.0)
 2. Double-click it and finish the wizard
 3. Open **frostSnip** from the Start Menu
 4. Use **Ctrl+Shift+F** or **Rectangle** / **Full screen**
@@ -39,7 +39,7 @@ pnpm install:win
 Output:
 
 ```
-apps/desktop/src-tauri/target/release/bundle/nsis/frostSnip_0.1.0_x64-setup.exe
+apps/desktop/src-tauri/target/release/bundle/nsis/frostSnip_2.0.0_x64-setup.exe
 ```
 
 ---
@@ -85,8 +85,8 @@ frostsnip help
 Optional override:
 
 ```bash
-set FROSTSNIP_DOWNLOAD_URL=https://github.com/Pranav-Darwai/frostsnip/releases/download/v0.1.0/frostSnip_0.1.0_x64-setup.exe
-set FROSTSNIP_SHA256=4a028c02bf2bb8a6f7e06c5a437cd9591d9d026497cb024ccb7e6ed74adb7320
+set FROSTSNIP_DOWNLOAD_URL=https://github.com/Pranav-Darwai/frostsnip/releases/download/v2.0.0/frostSnip_2.0.0_x64-setup.exe
+set FROSTSNIP_SHA256=80e43aeb082ebf1656c9d94c7d9bf0b0360eedf695ca6986e27045c8c1382a38
 frostsnip install
 ```
 

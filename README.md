@@ -15,7 +15,7 @@
 |--------|----------|----------------|
 | **pip** | Desktop app | `pip install frostsnip` then `python -m frostsnip` |
 | **npm / npx** | Desktop app | `npx frostsnip` or `npm i -g frostsnip` |
-| **Windows setup** | Desktop app | [GitHub Release v0.1.0](https://github.com/Pranav-Darwai/frostsnip/releases/tag/v0.1.0) |
+| **Windows setup** | Desktop app | [GitHub Release v2.0.0](https://github.com/Pranav-Darwai/frostsnip/releases/tag/v2.0.0) |
 | **Browser extension** | Chrome/Edge only | Load unpacked `apps/extension/dist` |
 
 ```bash

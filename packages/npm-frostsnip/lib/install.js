@@ -17,13 +17,15 @@ import { fileURLToPath } from "node:url";
 
 const CLI_VERSION = "0.1.1";
 /** Desktop installer / GitHub Release asset version. */
-const APP_VERSION = "0.1.0";
+const APP_VERSION = "2.0.0";
 const DEFAULT_REPO = "Pranav-Darwai/frostsnip";
 
 /** Known-good SHA-256 digests for published installers (lowercase hex). */
 const KNOWN_SHA256 = {
   "frostSnip_0.1.0_x64-setup.exe":
     "4a028c02bf2bb8a6f7e06c5a437cd9591d9d026497cb024ccb7e6ed74adb7320",
+  "frostSnip_2.0.0_x64-setup.exe":
+    "80e43aeb082ebf1656c9d94c7d9bf0b0360eedf695ca6986e27045c8c1382a38",
 };
 
 function resolvedRepo() {

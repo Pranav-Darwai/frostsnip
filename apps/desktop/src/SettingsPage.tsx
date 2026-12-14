@@ -135,7 +135,7 @@ export function SettingsPage({ settings, onChange, onBack, onTestCapture }: Prop
         <section className="fs-card">
           <h2>About</h2>
           <p className="fs-muted">
-            frostSnip · privacy-first snipping · OCR stays on your PC · v0.1.0
+            frostSnip · privacy-first snipping · OCR stays on your PC · v2.0.0
           </p>
         </section>
       </div>
