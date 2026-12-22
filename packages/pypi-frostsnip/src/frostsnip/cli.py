@@ -14,8 +14,8 @@ import urllib.request
 from pathlib import Path
 from urllib.parse import urlparse
 
-__version__ = "0.1.1"
-APP_VERSION = "2.0.0"
+__version__ = "0.1.2"
+APP_VERSION = "2.0.1"
 DEFAULT_REPO = "Pranav-Darwai/frostsnip"
 REPO_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 
@@ -26,6 +26,9 @@ KNOWN_SHA256 = {
     ),
     "frostSnip_2.0.0_x64-setup.exe": (
         "80e43aeb082ebf1656c9d94c7d9bf0b0360eedf695ca6986e27045c8c1382a38"
+    ),
+    "frostSnip_2.0.1_x64-setup.exe": (
+        "a5a9e7e34a057753dd657f387f468add26d9a647cee92311af15e306a6571bf5"
     ),
 }
 

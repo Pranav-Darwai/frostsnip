@@ -38,7 +38,7 @@ npm publish --access public
 
 Upload the Windows NSIS installer to GitHub Releases as:
 
-`frostSnip_2.0.0_x64-setup.exe`
+`frostSnip_2.0.1_x64-setup.exe`
 
 ## Not for the browser extension
 
