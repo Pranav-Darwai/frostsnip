@@ -10,6 +10,7 @@ export default defineConfig({
       targets: [
         { src: "manifest.json", dest: "." },
         { src: "public/*", dest: "." },
+        { src: "../desktop/public/ocr/*", dest: "ocr" },
       ],
     }),
   ],

@@ -15,6 +15,11 @@ use xcap::Monitor;
 
 static QUITTING: AtomicBool = AtomicBool::new(false);
 
+const TRAY_ID: &str = "frostsnip";
+const AUTOSTART_ARG: &str = "--autostart";
+
+struct StartHidden(bool);
+
 /// Keep the frostSnip window out of screen captures, including its own snips.
 #[cfg(windows)]
 fn exclude_window_from_capture(window: &tauri::WebviewWindow) {
@@ -79,11 +84,11 @@ fn monitor_containing(x: i32, y: i32, monitors: &[Monitor]) -> Option<&Monitor> 
     })
 }
 
-fn pick_monitor<'a>(
-    monitors: &'a [Monitor],
+fn pick_monitor(
+    monitors: &[Monitor],
     cursor_x: Option<i32>,
     cursor_y: Option<i32>,
-) -> Option<&'a Monitor> {
+) -> Option<&Monitor> {
     let (cx, cy) = match (cursor_x, cursor_y) {
         (Some(x), Some(y)) => (x, y),
         _ => cursor_pos(),
@@ -253,6 +258,157 @@ fn clear_notify_icon_history() {
 #[cfg(not(windows))]
 fn clear_notify_icon_history() {}
 
+/// Run the tray history cleanup only once per install. Deleting the live entry on
+/// every launch would also forget the user's "always show this icon" choice.
+fn clear_notify_icon_history_once(app: &tauri::AppHandle) {
+    let Ok(dir) = app.path().app_local_data_dir() else {
+        return;
+    };
+    let marker = dir.join("tray-history-cleared");
+    if marker.exists() {
+        return;
+    }
+    clear_notify_icon_history();
+    if std::fs::create_dir_all(&dir).is_ok() {
+        let _ = std::fs::write(&marker, b"1");
+    }
+}
+
+#[tauri::command]
+fn set_tray_hotkey(app: tauri::AppHandle, label: String) -> Result<(), String> {
+    let Some(tray) = app.tray_by_id(TRAY_ID) else {
+        return Ok(());
+    };
+    let tooltip = if label.is_empty() {
+        "frostSnip".to_string()
+    } else {
+        format!("frostSnip - {label}")
+    };
+    tray.set_tooltip(Some(tooltip)).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn start_hidden(state: tauri::State<'_, StartHidden>) -> bool {
+    state.0
+}
+
+#[derive(Serialize)]
+struct AutostartState {
+    /// The app can switch autostart itself (unpackaged installs).
+    supported: bool,
+    enabled: bool,
+    /// Store (MSIX) install: autostart is the package StartupTask, toggled in Windows Settings.
+    packaged: bool,
+}
+
+#[cfg(windows)]
+fn is_packaged() -> bool {
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetCurrentPackageFullName(length: *mut u32, name: *mut u16) -> i32;
+    }
+    const APPMODEL_ERROR_NO_PACKAGE: i32 = 15700;
+    let mut len: u32 = 0;
+    let rc = unsafe { GetCurrentPackageFullName(&mut len, std::ptr::null_mut()) };
+    rc != APPMODEL_ERROR_NO_PACKAGE
+}
+
+/// Store installs start at login through the package StartupTask, which cannot pass `--autostart`.
+#[cfg(windows)]
+fn launched_by_startup_task() -> bool {
+    use windows::ApplicationModel::{Activation::ActivationKind, AppInstance};
+    is_packaged()
+        && AppInstance::GetActivatedEventArgs()
+            .and_then(|args| args.Kind())
+            .is_ok_and(|kind| kind == ActivationKind::StartupTask)
+}
+
+#[cfg(not(windows))]
+fn launched_by_startup_task() -> bool {
+    false
+}
+
+#[cfg(windows)]
+mod autostart {
+    use winreg::enums::*;
+    use winreg::RegKey;
+
+    const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
+    const VALUE: &str = "frostSnip";
+
+    fn command() -> Result<String, String> {
+        let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+        Ok(format!("\"{}\" {}", exe.display(), super::AUTOSTART_ARG))
+    }
+
+    pub fn enabled() -> bool {
+        let Ok(key) = RegKey::predef(HKEY_CURRENT_USER).open_subkey(RUN_KEY) else {
+            return false;
+        };
+        match (key.get_value::<String, _>(VALUE), command()) {
+            (Ok(current), Ok(expected)) => current.eq_ignore_ascii_case(&expected),
+            _ => false,
+        }
+    }
+
+    pub fn set(enabled: bool) -> Result<(), String> {
+        let (key, _) = RegKey::predef(HKEY_CURRENT_USER)
+            .create_subkey(RUN_KEY)
+            .map_err(|e| e.to_string())?;
+        if enabled {
+            key.set_value(VALUE, &command()?).map_err(|e| e.to_string())
+        } else {
+            match key.delete_value(VALUE) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.to_string()),
+                _ => Ok(()),
+            }
+        }
+    }
+}
+
+#[cfg(windows)]
+fn autostart_state() -> AutostartState {
+    if is_packaged() {
+        return AutostartState {
+            supported: false,
+            enabled: false,
+            packaged: true,
+        };
+    }
+    AutostartState {
+        supported: true,
+        enabled: autostart::enabled(),
+        packaged: false,
+    }
+}
+
+#[cfg(not(windows))]
+fn autostart_state() -> AutostartState {
+    AutostartState {
+        supported: false,
+        enabled: false,
+        packaged: false,
+    }
+}
+
+#[tauri::command]
+fn get_autostart() -> AutostartState {
+    autostart_state()
+}
+
+#[tauri::command]
+fn set_autostart(enabled: bool) -> Result<AutostartState, String> {
+    let state = autostart_state();
+    if !state.supported {
+        return Err("Start with Windows is managed in Windows Settings for this install".into());
+    }
+    #[cfg(windows)]
+    autostart::set(enabled)?;
+    #[cfg(not(windows))]
+    let _ = enabled;
+    Ok(autostart_state())
+}
+
 fn quit_app(app: &tauri::AppHandle) {
     QUITTING.store(true, Ordering::SeqCst);
     app.exit(0);
@@ -260,8 +416,11 @@ fn quit_app(app: &tauri::AppHandle) {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    let launched_at_login =
+        std::env::args().any(|a| a == AUTOSTART_ARG) || launched_by_startup_task();
     tauri::Builder::default()
         .manage(CaptureStore(Mutex::new(None)))
+        .manage(StartHidden(launched_at_login))
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             focus_main(app);
         }))
@@ -278,7 +437,7 @@ pub fn run() {
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
-        .setup(|app| {
+        .setup(move |app| {
             #[cfg(desktop)]
             {
                 use tauri_plugin_global_shortcut::{
@@ -311,13 +470,16 @@ pub fn run() {
             let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
             let menu = Menu::with_items(app, &[&show, &quit])?;
 
-            clear_notify_icon_history();
+            clear_notify_icon_history_once(app.handle());
             if let Some(window) = app.get_webview_window("main") {
                 exclude_window_from_capture(&window);
+                if launched_at_login {
+                    let _ = window.hide();
+                }
             }
 
             // One tray only (do not also set app.trayIcon in tauri.conf.json).
-            let mut builder = TrayIconBuilder::with_id("frostsnip")
+            let mut builder = TrayIconBuilder::with_id(TRAY_ID)
                 .menu(&menu)
                 .show_menu_on_left_click(false)
                 .tooltip("frostSnip - Ctrl+Shift+F")
@@ -369,7 +531,11 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             capture_fullscreen,
             take_capture_png,
-            save_png_bytes
+            save_png_bytes,
+            set_tray_hotkey,
+            start_hidden,
+            get_autostart,
+            set_autostart
         ])
         .build(tauri::generate_context!())
         .expect("error while building frostSnip")
@@ -386,7 +552,7 @@ pub fn run() {
             }
             if let RunEvent::Exit = &event {
                 // Dropping the tray here removes the Windows icon before process teardown.
-                let _ = app.remove_tray_by_id("frostsnip");
+                let _ = app.remove_tray_by_id(TRAY_ID);
             }
         });
 }

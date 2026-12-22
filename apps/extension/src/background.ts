@@ -1,4 +1,6 @@
-async function captureAndOpen(mode: "full" | "lite" = "full") {
+import { saveCapture } from "./captureStore";
+
+async function captureAndOpen() {
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
   if (!tab?.id || tab.url?.startsWith("chrome://") || tab.url?.startsWith("edge://")) {
     console.warn("Cannot capture this page");
@@ -15,20 +17,17 @@ async function captureAndOpen(mode: "full" | "lite" = "full") {
     throw new Error("Capture failed - empty image");
   }
 
-  await chrome.storage.session.set({
-    snapshortImage: dataUrl,
-    snapshortMode: mode,
-  });
+  await saveCapture(dataUrl);
   await chrome.tabs.create({ url: chrome.runtime.getURL("editor.html") });
 }
 
 chrome.commands.onCommand.addListener((command) => {
-  if (command === "capture-tab") void captureAndOpen("full");
+  if (command === "capture-tab") void captureAndOpen();
 });
 
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   if (msg?.type === "capture") {
-    void captureAndOpen(msg.mode === "lite" ? "lite" : "full")
+    void captureAndOpen()
       .then(() => sendResponse({ ok: true }))
       .catch((err) => sendResponse({ ok: false, error: String(err) }));
     return true;

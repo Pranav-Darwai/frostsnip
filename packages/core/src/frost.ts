@@ -1,17 +1,44 @@
 /**
  * Pixelate redaction - mosaic blocks sampled from the original image.
- * Every region uses the same block size so patches look consistent.
+ * Block size grows with the region so large text stays unreadable.
  */
 
 export const FROST_UNIFORM_INTENSITY = 0.85;
 
-/** Mosaic cell size in pixels (image space). */
+/** Smallest mosaic cell size in pixels (image space). */
 export const PIXELATE_BLOCK = 12;
+
+/** Largest mosaic cell size, so big manual regions still look like a mosaic. */
+export const PIXELATE_BLOCK_MAX = 48;
+
+/** Per-channel colour jitter that stops dictionary attacks matching block averages exactly. */
+const PIXELATE_NOISE = 10;
+
+/** Fixed per session so the live preview and the exported image are identical. */
+const NOISE_SALT = (Math.random() * 0xffffffff) >>> 0;
 
 export type FrostRegion = { x: number; y: number; width: number; height: number };
 
 function clamp(v: number, lo: number, hi: number) {
   return Math.max(lo, Math.min(hi, v));
+}
+
+/**
+ * Cell size for one region. Text lines are about as tall as the region, so cells of
+ * half the line height leave at most two cells per character - too coarse to read
+ * or to reverse, even for large high-DPI text.
+ */
+export function pixelateBlockSize(region: Pick<FrostRegion, "width" | "height">): number {
+  const shortSide = Math.min(Math.abs(region.width), Math.abs(region.height));
+  return Math.round(clamp(shortSide / 2, PIXELATE_BLOCK, PIXELATE_BLOCK_MAX));
+}
+
+function blockNoise(bx: number, by: number, channel: number): number {
+  let h = (NOISE_SALT ^ Math.imul(bx, 0x27d4eb2d) ^ Math.imul(by, 0x165667b1) ^ Math.imul(channel + 1, 0x9e3779b1)) >>> 0;
+  h = Math.imul(h ^ (h >>> 15), 0x85ebca6b) >>> 0;
+  h = Math.imul(h ^ (h >>> 13), 0xc2b2ae35) >>> 0;
+  h = (h ^ (h >>> 16)) >>> 0;
+  return (h % (PIXELATE_NOISE * 2 + 1)) - PIXELATE_NOISE;
 }
 
 /**
@@ -70,9 +97,9 @@ function pixelateOneRegionFromOriginal(
       }
       if (n === 0) continue;
 
-      const r = Math.round(sr / n);
-      const g = Math.round(sg / n);
-      const b = Math.round(sb / n);
+      const r = clamp(Math.round(sr / n) + blockNoise(bx, by, 0), 0, 255);
+      const g = clamp(Math.round(sg / n) + blockNoise(bx, by, 1), 0, 255);
+      const b = clamp(Math.round(sb / n) + blockNoise(bx, by, 2), 0, 255);
       const a = Math.round(sa / n);
 
       for (let y = y0; y < y1; y++) {
@@ -89,7 +116,7 @@ function pixelateOneRegionFromOriginal(
 }
 
 /**
- * Apply pixelate frost to many regions with identical block size.
+ * Apply pixelate frost to many regions, each with a block size scaled to its height.
  * Always samples from the original pixels so overlapping patches stay consistent.
  */
 export function applyFrostsToImageData(
@@ -108,7 +135,7 @@ export function applyFrostsToImageData(
       width,
       height,
       region,
-      PIXELATE_BLOCK,
+      pixelateBlockSize(region),
     );
   }
 }

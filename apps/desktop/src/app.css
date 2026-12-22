@@ -503,6 +503,14 @@ body.overlay-mode #root {
   color: #a0a0a0;
 }
 
+.fs-muted.fs-warning {
+  color: #b45309;
+}
+
+.theme-dark .fs-muted.fs-warning {
+  color: #fbbf24;
+}
+
 .fs-field {
   display: flex;
   flex-direction: column;

@@ -22,29 +22,28 @@ const HOME_SIZE = { width: 560, height: 72 };
 const SETTINGS_SIZE = { width: 560, height: 640 };
 const EDITOR_SIZE = { width: 1280, height: 860 };
 const DEFAULT_HOTKEY = "CommandOrControl+Shift+F";
+/** Same order as the Rust fallbacks used before the frontend loads. */
+const FALLBACK_HOTKEYS = ["Alt+Shift+F", "CommandOrControl+Alt+Shift+F"];
+const DISCARD_FOR_NEW_CAPTURE = "Discard your edits and take a new screenshot?";
 
-async function savePngWithDialog(dataUrl: string, filename: string) {
+async function savePngWithDialog(dataUrl: string, filename: string): Promise<boolean> {
   const path = await save({
     defaultPath: filename,
     filters: [{ name: "PNG Image", extensions: ["png"] }],
   });
-  if (!path) return;
+  if (!path) return false;
   const pngBase64 = dataUrl.replace(/^data:image\/png;base64,/i, "");
   await invoke("save_png_bytes", { path, pngBase64 });
+  return true;
 }
 
 function sleep(ms: number) {
   return new Promise((r) => setTimeout(r, ms));
 }
 
-function isDefaultHotkey(hotkey: string) {
-  const n = hotkey.replace(/\s/g, "").toLowerCase();
-  return (
-    n === "commandorcontrol+shift+f" ||
-    n === "ctrl+shift+f" ||
-    n === "control+shift+f"
-  );
-}
+const startHidden: Promise<boolean> = isTauri()
+  ? invoke<boolean>("start_hidden").catch(() => false)
+  : Promise.resolve(false);
 
 let homePlaced = false;
 
@@ -63,6 +62,8 @@ async function sizeHomeWindow(alwaysOnTop: boolean) {
     const restored = await restoreHomePos();
     if (!restored) await win.center();
     homePlaced = true;
+    // Launched by "Start with Windows": stay in the tray until the user opens it.
+    if (await startHidden) return;
   }
   await win.show();
   await win.setFocus();
@@ -114,37 +115,22 @@ async function sizeEditorWindow() {
 }
 
 /**
- * Register a custom hotkey from Settings.
- * Default Ctrl+Shift+F is already registered in Rust - do not unregisterAll for it.
+ * Make `preferred` the only capture hotkey, falling back to the defaults if another
+ * app owns it. Returns the shortcut that is actually registered.
  */
-async function registerCaptureHotkey(
-  preferred: string,
-  onCapture: () => void,
-): Promise<string | null> {
+async function registerCaptureHotkey(preferred: string): Promise<string | null> {
   if (!isTauri()) return preferred;
-
-  if (isDefaultHotkey(preferred)) {
-    // Rust owns ctrl+shift+f; keep JS listener via window event only
-    return DEFAULT_HOTKEY;
-  }
 
   try {
     await unregisterAll();
   } catch {
-    /* ignore */
+    /* nothing registered */
   }
 
-  // Re-bind default as well so both work after a custom key was set then changed
-  const candidates = [preferred, "CommandOrControl+Shift+F", "Ctrl+Shift+F", "Control+Shift+F"];
-  const tried = new Set<string>();
-
-  for (const shortcut of candidates) {
-    if (tried.has(shortcut)) continue;
-    tried.add(shortcut);
+  for (const shortcut of new Set([preferred, DEFAULT_HOTKEY, ...FALLBACK_HOTKEYS])) {
     try {
-      await register(shortcut, (event) => {
-        if (event.state === "Pressed") onCapture();
-      });
+      // Rust's global-shortcut handler already starts a capture for every registered key.
+      await register(shortcut, () => undefined);
       console.info(`[frostsnip] hotkey registered: ${shortcut}`);
       return shortcut;
     } catch (err) {
@@ -229,6 +215,19 @@ export default function App() {
     async (mode: CaptureMode = "rectangle") => {
       if (captureLock.current) return;
       captureLock.current = true;
+
+      if (useEditorStore.getState().annotations.length > 0) {
+        if (isTauri()) {
+          const win = getCurrentWindow();
+          await win.unminimize().catch(() => undefined);
+          await win.show().catch(() => undefined);
+          await win.setFocus().catch(() => undefined);
+        }
+        if (!window.confirm(DISCARD_FOR_NEW_CAPTURE)) {
+          captureLock.current = false;
+          return;
+        }
+      }
       setCapturing(true);
 
       // Always start a fresh live snip - never reuse previous / demo shot
@@ -347,20 +346,22 @@ export default function App() {
 
   useEffect(() => {
     let active = true;
-    const fire = () => beginCaptureRef.current("rectangle");
-
-    void registerCaptureHotkey(settings.hotkey, fire).then((k) => {
-      if (!active || !k) return;
-      setHotkeyLabel(formatHotkeyLabel(k));
+    void registerCaptureHotkey(settings.hotkey).then((k) => {
+      if (!active) return;
+      const label = k ? formatHotkeyLabel(k) : "";
+      setHotkeyLabel(label || "No shortcut");
+      if (isTauri()) void invoke("set_tray_hotkey", { label }).catch(() => undefined);
     });
-
-    const onTrayCapture = () => fire();
-    window.addEventListener("snapshort-capture", onTrayCapture);
     return () => {
       active = false;
-      window.removeEventListener("snapshort-capture", onTrayCapture);
     };
   }, [settings.hotkey]);
+
+  useEffect(() => {
+    const onCaptureRequest = () => void beginCaptureRef.current("rectangle");
+    window.addEventListener("snapshort-capture", onCaptureRequest);
+    return () => window.removeEventListener("snapshort-capture", onCaptureRequest);
+  }, []);
 
   const takeFullscreenFromOverlay = useCallback(() => {
     if (!fullFrame) return;
@@ -420,7 +421,6 @@ export default function App() {
   const applySettings = (next: FrostsnipSettings) => {
     saveSettings(next);
     setSettings(next);
-    setHotkeyLabel(formatHotkeyLabel(next.hotkey));
   };
 
   if (view === "overlay" && fullFrame) {
@@ -437,6 +437,7 @@ export default function App() {
     return (
       <SettingsPage
         settings={settings}
+        activeHotkeyLabel={hotkeyLabel}
         onChange={applySettings}
         onBack={() => setView("home")}
         onTestCapture={() => void beginCapture("rectangle")}
@@ -452,15 +453,9 @@ export default function App() {
         height={shot.height}
         mode="full"
         autoLocate={settings.autoLocatePii}
+        copyOnSave={settings.copyOnSave}
         onSaveFile={isTauri() ? savePngWithDialog : undefined}
-        onNewScreenshot={() => {
-          setShot((prev) => {
-            revokeIfBlob(prev?.dataUrl);
-            return null;
-          });
-          useEditorStore.getState().clearImage();
-          void beginCapture("rectangle");
-        }}
+        onNewScreenshot={() => void beginCapture("rectangle")}
         onClose={() => {
           setShot((prev) => {
             revokeIfBlob(prev?.dataUrl);

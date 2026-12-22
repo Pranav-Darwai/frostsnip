@@ -1,19 +1,24 @@
-import type { Annotation } from "@snapshort/core";
+import type { Annotation, ZoomAnnotation } from "@snapshort/core";
 import { applyFrostsToImageData } from "@snapshort/core";
 import Konva from "konva";
 
+export const TEXT_FONT_FAMILY = "DM Sans, Segoe UI, sans-serif";
+export const ZOOM_CORNER_RADIUS = 10;
+
+/**
+ * Bake pixelation into the pixels, then draw every other annotation in the same
+ * order as the editor canvas so the file matches what the user sees.
+ */
 export async function exportStagePng(
-  _stage: Konva.Stage | null,
   imageEl: HTMLImageElement,
   annotations: Annotation[],
   width: number,
   height: number,
 ): Promise<string> {
-  // Bake frost into pixel buffer, then overlay vector annotations via stage clone
-  const canvas = document.createElement("canvas");
-  canvas.width = width;
-  canvas.height = height;
-  const ctx = canvas.getContext("2d", { willReadFrequently: true });
+  const base = document.createElement("canvas");
+  base.width = width;
+  base.height = height;
+  const ctx = base.getContext("2d", { willReadFrequently: true });
   if (!ctx) throw new Error("no 2d");
   ctx.imageSmoothingEnabled = false;
   ctx.drawImage(imageEl, 0, 0, width, height);
@@ -28,92 +33,84 @@ export async function exportStagePng(
     ctx.putImageData(imageData, 0, 0);
   }
 
-  // Draw non-frost annotations on top by temporarily hiding frost + background image
-  const frostedUrl = canvas.toDataURL("image/png");
-
-  return new Promise((resolve, reject) => {
-    const img = new Image();
-    img.onload = () => {
-      try {
-        const exportCanvas = document.createElement("canvas");
-        exportCanvas.width = width;
-        exportCanvas.height = height;
-        const ex = exportCanvas.getContext("2d");
-        if (!ex) throw new Error("no 2d");
-        ex.drawImage(img, 0, 0);
-
-        // Use a temporary stage for vector layers only
-        const container = document.createElement("div");
-        container.style.position = "fixed";
-        container.style.left = "-99999px";
-        document.body.appendChild(container);
-        const temp = new Konva.Stage({ container, width, height });
-        const layer = new Konva.Layer();
-        temp.add(layer);
-
-        for (const a of annotations) {
-          if (a.tool === "frost") continue;
-          drawAnnotation(layer, a);
-        }
-        layer.draw();
-        const overlay = temp.toCanvas();
-        ex.drawImage(overlay, 0, 0);
-        for (const a of annotations) {
-          if (a.tool !== "zoom") continue;
-          const radius = 10;
-          ex.save();
-          ex.beginPath();
-          ex.moveTo(a.destX + radius, a.destY);
-          ex.arcTo(a.destX + a.destWidth, a.destY, a.destX + a.destWidth, a.destY + a.destHeight, radius);
-          ex.arcTo(a.destX + a.destWidth, a.destY + a.destHeight, a.destX, a.destY + a.destHeight, radius);
-          ex.arcTo(a.destX, a.destY + a.destHeight, a.destX, a.destY, radius);
-          ex.arcTo(a.destX, a.destY, a.destX + a.destWidth, a.destY, radius);
-          ex.closePath();
-          ex.clip();
-          ex.fillStyle = "#ffffff";
-          ex.fill();
-          ex.imageSmoothingEnabled = true;
-          ex.imageSmoothingQuality = "high";
-          ex.drawImage(img, a.x, a.y, a.width, a.height, a.destX, a.destY, a.destWidth, a.destHeight);
-          ex.restore();
-
-          ex.beginPath();
-          ex.moveTo(a.destX + radius, a.destY);
-          ex.arcTo(a.destX + a.destWidth, a.destY, a.destX + a.destWidth, a.destY + a.destHeight, radius);
-          ex.arcTo(a.destX + a.destWidth, a.destY + a.destHeight, a.destX, a.destY + a.destHeight, radius);
-          ex.arcTo(a.destX, a.destY + a.destHeight, a.destX, a.destY, radius);
-          ex.arcTo(a.destX, a.destY, a.destX + a.destWidth, a.destY, radius);
-          ex.closePath();
-          ex.strokeStyle = a.color;
-          ex.lineWidth = 2.5;
-          ex.stroke();
-        }
-        temp.destroy();
-        container.remove();
-        resolve(exportCanvas.toDataURL("image/png"));
-      } catch (e) {
-        reject(e);
-      }
-    };
-    img.onerror = () => reject(new Error("failed to load frosted image"));
-    img.src = frostedUrl;
-  });
+  const container = document.createElement("div");
+  container.style.position = "fixed";
+  container.style.left = "-99999px";
+  document.body.appendChild(container);
+  const stage = new Konva.Stage({ container, width, height });
+  try {
+    const layer = new Konva.Layer();
+    stage.add(layer);
+    layer.add(new Konva.Image({ image: base, x: 0, y: 0, width, height }));
+    for (const a of annotations) {
+      if (a.tool !== "frost") drawAnnotation(layer, a, base);
+    }
+    layer.draw();
+    return stage.toDataURL({ mimeType: "image/png", pixelRatio: 1 });
+  } finally {
+    stage.destroy();
+    container.remove();
+    base.width = 0;
+    base.height = 0;
+  }
 }
 
-function drawAnnotation(layer: Konva.Layer, a: Annotation) {
+function drawZoom(layer: Konva.Layer, a: ZoomAnnotation, source: CanvasImageSource) {
+  const radius = ZOOM_CORNER_RADIUS;
+  const w = a.destWidth;
+  const h = a.destHeight;
+  const group = new Konva.Group({ x: a.destX, y: a.destY });
+  group.add(
+    new Konva.Rect({
+      width: w,
+      height: h,
+      cornerRadius: radius,
+      fill: "#ffffff",
+      shadowColor: "rgba(15,23,42,0.35)",
+      shadowBlur: 16,
+      shadowOffsetY: 4,
+      shadowOpacity: 1,
+    }),
+  );
+  const clip = new Konva.Group({
+    clipFunc: (c) => {
+      c.beginPath();
+      c.moveTo(radius, 0);
+      c.arcTo(w, 0, w, h, radius);
+      c.arcTo(w, h, 0, h, radius);
+      c.arcTo(0, h, 0, 0, radius);
+      c.arcTo(0, 0, w, 0, radius);
+      c.closePath();
+    },
+  });
+  clip.add(
+    new Konva.Image({
+      image: source,
+      crop: { x: a.x, y: a.y, width: Math.max(1, a.width), height: Math.max(1, a.height) },
+      width: w,
+      height: h,
+    }),
+  );
+  group.add(clip);
+  group.add(
+    new Konva.Rect({ width: w, height: h, cornerRadius: radius, stroke: a.color, strokeWidth: 2.5 }),
+  );
+  layer.add(group);
+}
+
+function drawAnnotation(layer: Konva.Layer, a: Annotation, source: CanvasImageSource) {
   switch (a.tool) {
     case "arrow": {
-      const line = new Konva.Arrow({
-        points: [a.x1, a.y1, a.x2, a.y2],
-        stroke: a.color,
-        fill: a.color,
-        strokeWidth: a.strokeWidth,
-        pointerLength: 12,
-        pointerWidth: 10,
-        lineCap: "round",
-        lineJoin: "round",
-      });
-      layer.add(line);
+      layer.add(
+        new Konva.Arrow({
+          points: [a.x1, a.y1, a.x2, a.y2],
+          stroke: a.color,
+          fill: a.color,
+          strokeWidth: a.strokeWidth,
+          pointerLength: 12,
+          pointerWidth: 10,
+        }),
+      );
       break;
     }
     case "pen": {
@@ -161,10 +158,14 @@ function drawAnnotation(layer: Konva.Layer, a: Annotation) {
           text: a.text,
           fontSize: a.fontSize,
           fill: a.color,
-          fontFamily: "Syne, Segoe UI, sans-serif",
+          fontFamily: TEXT_FONT_FAMILY,
           fontStyle: "600",
         }),
       );
+      break;
+    }
+    case "zoom": {
+      drawZoom(layer, a, source);
       break;
     }
     default:

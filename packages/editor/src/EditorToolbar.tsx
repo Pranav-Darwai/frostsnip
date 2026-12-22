@@ -1,6 +1,6 @@
 import { ANNOTATION_COLORS, type AnnotationTool } from "@snapshort/core";
 import { prewarmOcr, recognizeWords } from "@snapshort/ocr";
-import { useCallback, useEffect } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { copyPngToClipboard, downloadPng, exportStagePng } from "./export";
 import { magnifierPlacement, ZOOM_SIZES } from "./magnifier";
 import { detectPiiFromOcr, useEditorStore } from "./store";
@@ -19,13 +19,32 @@ const TOOLS: Array<{ id: AnnotationTool; label: string; tip: string }> = [
 export interface EditorToolbarProps {
   onClose?: () => void;
   mode?: "full" | "lite";
-  /** Desktop Save dialog - when set, used instead of browser download */
-  onSaveFile?: (dataUrl: string, filename: string) => Promise<void>;
+  /** Desktop Save dialog - when set, used instead of browser download. Resolve false if the user cancelled. */
+  onSaveFile?: (dataUrl: string, filename: string) => Promise<boolean | void>;
   onMinimize?: () => void;
   onNewScreenshot?: () => void;
+  /** Also copy the image to the clipboard after a successful save */
+  copyOnSave?: boolean;
 }
 
-export function EditorToolbar({ onClose, mode = "full", onSaveFile, onNewScreenshot }: EditorToolbarProps) {
+const DISCARD_PROMPT = "Discard your edits and close this screenshot?";
+
+export function EditorToolbar({
+  onClose,
+  mode = "full",
+  onSaveFile,
+  onNewScreenshot,
+  copyOnSave = false,
+}: EditorToolbarProps) {
+  const [actionNote, setActionNote] = useState<{ text: string; error: boolean } | null>(null);
+  const noteTimer = useRef<number | undefined>(undefined);
+  const flash = useCallback((text: string, error = false) => {
+    window.clearTimeout(noteTimer.current);
+    setActionNote({ text, error });
+    noteTimer.current = window.setTimeout(() => setActionNote(null), 2500);
+  }, []);
+  useEffect(() => () => window.clearTimeout(noteTimer.current), []);
+
   const tool = useEditorStore((s) => s.tool);
   const color = useEditorStore((s) => s.color);
   const strokeWidth = useEditorStore((s) => s.strokeWidth);
@@ -63,42 +82,60 @@ export function EditorToolbar({ onClose, mode = "full", onSaveFile, onNewScreens
       img.onerror = () => reject(new Error("image load failed"));
       img.src = imageDataUrl;
     });
-    return exportStagePng(null, img, annotations, width, height);
+    return exportStagePng(img, annotations, width, height);
   }, [imageDataUrl, width, height, annotations]);
 
   const onCopy = useCallback(async () => {
-    const url = await exportImage();
-    if (!url) return;
-    try {
-      await copyPngToClipboard(url);
-    } catch {
-      downloadPng(url);
-    }
-  }, [exportImage]);
-
-  const onSave = useCallback(async () => {
     try {
       const url = await exportImage();
       if (!url) return;
+      await copyPngToClipboard(url);
+      flash("Copied");
+    } catch (err) {
+      console.error("[frostsnip] copy failed", err);
+      flash("Copy failed", true);
+    }
+  }, [exportImage, flash]);
+
+  const onSave = useCallback(async () => {
+    let url: string | null = null;
+    try {
+      url = await exportImage();
+      if (!url) return;
       const filename = `frostSnip-${Date.now()}.png`;
       if (onSaveFile) {
-        await onSaveFile(url, filename);
-        return;
+        if ((await onSaveFile(url, filename)) === false) return;
+      } else {
+        downloadPng(url, filename);
       }
-      downloadPng(url, filename);
     } catch (err) {
       console.error("[frostsnip] save failed", err);
       window.alert(`Could not save image.\n\n${err instanceof Error ? err.message : String(err)}`);
+      return;
     }
-  }, [exportImage, onSaveFile]);
+    if (!copyOnSave) {
+      flash("Saved");
+      return;
+    }
+    try {
+      await copyPngToClipboard(url);
+      flash("Saved and copied");
+    } catch (err) {
+      console.error("[frostsnip] copy after save failed", err);
+      flash("Saved, but copy failed", true);
+    }
+  }, [exportImage, onSaveFile, copyOnSave, flash]);
 
   const runLocate = useCallback(async () => {
     if (!imageDataUrl) return;
+    const source = imageDataUrl;
+    const stillCurrent = () => useEditorStore.getState().imageDataUrl === source;
     setTool("locate");
     setScanning(true);
     setLocateNote("");
     try {
-      const words = await recognizeWords(imageDataUrl);
+      const words = await recognizeWords(source);
+      if (!stillCurrent()) return;
       const hits = detectPiiFromOcr(words);
       if (hits.length === 0) {
         setPiiHits([]);
@@ -109,10 +146,11 @@ export function EditorToolbar({ onClose, mode = "full", onSaveFile, onNewScreens
       }
     } catch (err) {
       console.error(err);
+      if (!stillCurrent()) return;
       setPiiHits([]);
       setLocateNote(err instanceof Error ? err.message : "Locate PII failed");
     } finally {
-      setScanning(false);
+      if (stillCurrent()) setScanning(false);
     }
   }, [imageDataUrl, setTool, setScanning, setPiiHits, setLocateNote]);
 
@@ -163,9 +201,15 @@ export function EditorToolbar({ onClose, mode = "full", onSaveFile, onNewScreens
       }
 
       if (e.key === "Escape") {
+        const state = useEditorStore.getState();
+        if (state.selectedId) {
+          e.preventDefault();
+          state.select(null);
+          return;
+        }
         if (onClose) {
           e.preventDefault();
-          onClose();
+          if (state.annotations.length === 0 || window.confirm(DISCARD_PROMPT)) onClose();
         }
         return;
       }
@@ -312,11 +356,11 @@ export function EditorToolbar({ onClose, mode = "full", onSaveFile, onNewScreens
         <button
           type="button"
           className="ss-tool ss-warn-soft"
-          title="Blur every detected PII region"
+          title="Pixelate every detected item"
           disabled={scanning || piiHits.length === 0}
           onClick={applyAllPii}
         >
-          Blur all{piiHits.length > 0 ? ` (${piiHits.length})` : ""}
+          Pixelate all{piiHits.length > 0 ? ` (${piiHits.length})` : ""}
         </button>
         <span className="ss-divider" aria-hidden />
         <button type="button" className="ss-tool ss-primary" title="Ctrl+C" onClick={() => void onCopy()}>
@@ -329,6 +373,11 @@ export function EditorToolbar({ onClose, mode = "full", onSaveFile, onNewScreens
           <button type="button" className="ss-tool ss-primary" title="New screenshot" onClick={onNewScreenshot}>
             New screenshot
           </button>
+        )}
+        {actionNote && (
+          <span className={`ss-action-note${actionNote.error ? " is-error" : ""}`} role="status">
+            {actionNote.text}
+          </span>
         )}
       </div>
     </header>

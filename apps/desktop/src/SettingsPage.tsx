@@ -1,3 +1,4 @@
+import { invoke, isTauri } from "@tauri-apps/api/core";
 import { useEffect, useState } from "react";
 import { minimizeAppWindow } from "./windowDrag";
 import {
@@ -9,18 +10,43 @@ import {
 
 type Props = {
   settings: FrostsnipSettings;
+  /** Shortcut that is actually registered right now */
+  activeHotkeyLabel: string;
   onChange: (next: FrostsnipSettings) => void;
   onBack: () => void;
   onTestCapture: () => void;
 };
 
-export function SettingsPage({ settings, onChange, onBack, onTestCapture }: Props) {
+type AutostartState = { supported: boolean; enabled: boolean; packaged: boolean };
+
+export function SettingsPage({ settings, activeHotkeyLabel, onChange, onBack, onTestCapture }: Props) {
   const [recording, setRecording] = useState(false);
   const [draft, setDraft] = useState(settings);
+  const [autostart, setAutostart] = useState<AutostartState | null>(null);
+  const [autostartError, setAutostartError] = useState("");
 
   useEffect(() => {
     setDraft(settings);
   }, [settings]);
+
+  useEffect(() => {
+    if (!isTauri()) return;
+    void invoke<AutostartState>("get_autostart")
+      .then(setAutostart)
+      .catch(() => setAutostart(null));
+  }, []);
+
+  const toggleAutostart = async (enabled: boolean) => {
+    setAutostartError("");
+    try {
+      setAutostart(await invoke<AutostartState>("set_autostart", { enabled }));
+    } catch (err) {
+      setAutostartError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const savedHotkeyLabel = formatHotkeyLabel(settings.hotkey);
+  const hotkeyFallback = activeHotkeyLabel !== savedHotkeyLabel;
 
   useEffect(() => {
     if (!recording) return;
@@ -91,6 +117,14 @@ export function SettingsPage({ settings, onChange, onBack, onTestCapture }: Prop
               </button>
             </div>
           </label>
+          {hotkeyFallback && (
+            <p className="fs-muted fs-warning">
+              {savedHotkeyLabel} is used by another app.{" "}
+              {activeHotkeyLabel === "No shortcut"
+                ? "No shortcut could be registered."
+                : `Using ${activeHotkeyLabel} instead.`}
+            </p>
+          )}
 
           <Toggle
             label="Auto Locate PII after snip"
@@ -98,10 +132,23 @@ export function SettingsPage({ settings, onChange, onBack, onTestCapture }: Prop
             onChange={(v) => patch("autoLocatePii", v)}
           />
           <Toggle
-            label="Prefer copy to clipboard on save"
+            label="Also copy to clipboard when saving"
             checked={draft.copyOnSave}
             onChange={(v) => patch("copyOnSave", v)}
           />
+          {autostart?.supported && (
+            <Toggle
+              label="Start with Windows (in the tray)"
+              checked={autostart.enabled}
+              onChange={(v) => void toggleAutostart(v)}
+            />
+          )}
+          {autostart?.packaged && (
+            <p className="fs-muted">
+              To start frostSnip with Windows, turn it on in Settings › Apps › Startup.
+            </p>
+          )}
+          {autostartError && <p className="fs-muted fs-warning">{autostartError}</p>}
 
           <button type="button" className="fs-secondary fs-test" onClick={onTestCapture}>
             Test screenshot now
@@ -135,7 +182,7 @@ export function SettingsPage({ settings, onChange, onBack, onTestCapture }: Prop
         <section className="fs-card">
           <h2>About</h2>
           <p className="fs-muted">
-            frostSnip · privacy-first snipping · OCR stays on your PC · v2.0.0
+            frostSnip · privacy-first snipping · OCR stays on your PC · v{__APP_VERSION__}
           </p>
         </section>
       </div>

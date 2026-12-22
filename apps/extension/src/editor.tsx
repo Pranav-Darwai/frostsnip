@@ -2,22 +2,23 @@ import { SnapshortEditor } from "@snapshort/editor";
 import React, { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import "@snapshort/editor/styles.css";
+import { loadCapture } from "./captureStore";
 
 function EditorApp() {
   const [image, setImage] = useState<string | null>(null);
+  const [loaded, setLoaded] = useState(false);
 
   useEffect(() => {
-    void chrome.storage.session.get(["snapshortImage"]).then((data) => {
-      if (typeof data.snapshortImage === "string") {
-        setImage(data.snapshortImage);
-      }
-    });
+    void loadCapture()
+      .then(setImage)
+      .catch((err) => console.error("[frostsnip] could not load capture", err))
+      .finally(() => setLoaded(true));
   }, []);
 
   if (!image) {
     return (
       <div className="ss-empty" style={{ minHeight: "100vh", display: "grid", placeItems: "center" }}>
-        No capture found. Use the extension icon or Ctrl/Cmd+Shift+R.
+        {loaded ? "No capture found. Use the extension icon or Alt+Shift+F." : "Loading capture…"}
       </div>
     );
   }

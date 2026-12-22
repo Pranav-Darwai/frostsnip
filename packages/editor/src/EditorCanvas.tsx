@@ -14,6 +14,7 @@ import {
   Text,
   Transformer,
 } from "react-konva";
+import { TEXT_FONT_FAMILY, ZOOM_CORNER_RADIUS } from "./export";
 import { magnifierPlacement } from "./magnifier";
 import { createFrost, useEditorStore } from "./store";
 
@@ -57,13 +58,15 @@ function useFrostedPreview(
         .join("|"),
     [annotations],
   );
+  const annotationsRef = useRef(annotations);
+  annotationsRef.current = annotations;
   const [url, setUrl] = useState<string | null>(baseUrl);
   useEffect(() => {
     if (!baseUrl || !width || !height) {
       setUrl(baseUrl);
       return;
     }
-    const frosts = annotations.filter((a) => a.tool === "frost");
+    const frosts = annotationsRef.current.filter((a) => a.tool === "frost");
     if (frosts.length === 0) {
       setUrl(baseUrl);
       return;
@@ -107,7 +110,7 @@ function useFrostedPreview(
       img.src = "";
       if (created && created !== baseUrl) URL.revokeObjectURL(created);
     };
-  }, [baseUrl, width, height, frostKey, annotations]);
+  }, [baseUrl, width, height, frostKey]);
   return url;
 }
 
@@ -202,7 +205,7 @@ function AnnotationNode({
   }
 
   if (annotation.tool === "zoom") {
-    const radius = 10;
+    const radius = ZOOM_CORNER_RADIUS;
     const w = annotation.destWidth;
     const h = annotation.destHeight;
     return (
@@ -316,7 +319,7 @@ function AnnotationNode({
           text={annotation.text}
           fontSize={annotation.fontSize}
           fill={annotation.color}
-          fontFamily="DM Sans, Segoe UI, sans-serif"
+          fontFamily={TEXT_FONT_FAMILY}
           fontStyle="600"
           draggable={draggable}
           onClick={onSelect}
@@ -841,8 +844,4 @@ export function EditorCanvas() {
       )}
     </div>
   );
-}
-
-export function getStageRef() {
-  return null;
 }

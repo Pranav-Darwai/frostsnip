@@ -271,6 +271,18 @@
   white-space: nowrap;
 }
 
+.ss-action-note {
+  font-size: 12px;
+  font-weight: 600;
+  color: #0f766e;
+  white-space: nowrap;
+  animation: ss-fade 200ms ease both;
+}
+
+.ss-action-note.is-error {
+  color: #b91c1c;
+}
+
 .ss-pii-rail {
   width: 260px;
   flex-shrink: 0;

@@ -1,7 +1,7 @@
 [package]
 name = "frostsnip"
-version = "2.0.0"
-description = "Frostsnip - privacy-first snipping tool with automatic PII frost"
+version = "2.0.1"
+description = "frostSnip - privacy-first snipping tool that pixelates sensitive data"
 authors = ["Frostsnip"]
 edition = "2021"
 
@@ -27,6 +27,7 @@ image = { version = "0.25", default-features = false, features = ["png"] }
 
 [target.'cfg(windows)'.dependencies]
 winreg = "0.55"
+windows = { version = "0.62", features = ["ApplicationModel", "ApplicationModel_Activation"] }
 
 [profile.release]
 panic = "abort"

@@ -1,8 +1,8 @@
 {
   "name": "frostsnip-workspace",
   "private": true,
-  "version": "2.0.0",
-  "description": "frostSnip - privacy-first snipping tool with automatic PII frost",
+  "version": "2.0.1",
+  "description": "frostSnip - privacy-first snipping tool that pixelates sensitive data",
   "scripts": {
     "dev:desktop": "pnpm --filter @snapshort/desktop tauri:dev",
     "dev:extension": "pnpm --filter @snapshort/extension dev",

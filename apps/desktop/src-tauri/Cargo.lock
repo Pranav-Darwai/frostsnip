@@ -1302,7 +1302,7 @@ dependencies = [
 
 [[package]]
 name = "frostsnip"
-version = "2.0.0"
+version = "2.0.1"
 dependencies = [
  "base64 0.22.1",
  "image",
@@ -1315,6 +1315,7 @@ dependencies = [
  "tauri-plugin-global-shortcut",
  "tauri-plugin-notification",
  "tauri-plugin-single-instance",
+ "windows 0.62.2",
  "winreg",
  "xcap",
 ]

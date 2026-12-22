@@ -3,7 +3,8 @@
   xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
   xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
   xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
-  IgnorableNamespaces="uap rescap">
+  xmlns:desktop="http://schemas.microsoft.com/appx/manifest/desktop/windows10"
+  IgnorableNamespaces="uap rescap desktop">
 
   <!-- Identity values come from Partner Center > Product identity. -->
   <Identity
@@ -37,6 +38,12 @@
         Square44x44Logo="Assets\Square44x44Logo.png">
         <uap:DefaultTile Square71x71Logo="Assets\Square71x71Logo.png" />
       </uap:VisualElements>
+      <Extensions>
+        <!-- Off by default; users turn it on in Settings > Apps > Startup. -->
+        <desktop:Extension Category="windows.startupTask" Executable="frostsnip.exe" EntryPoint="Windows.FullTrustApplication">
+          <desktop:StartupTask TaskId="frostSnipStartup" Enabled="false" DisplayName="frostSnip" />
+        </desktop:Extension>
+      </Extensions>
     </Application>
   </Applications>
 

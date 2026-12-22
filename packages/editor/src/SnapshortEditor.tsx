@@ -12,9 +12,10 @@ export interface SnapshortEditorProps {
   mode?: "full" | "lite";
   onClose?: () => void;
   autoLocate?: boolean;
-  onSaveFile?: (dataUrl: string, filename: string) => Promise<void>;
+  onSaveFile?: EditorToolbarProps["onSaveFile"];
   onMinimize?: () => void;
   onNewScreenshot?: () => void;
+  copyOnSave?: boolean;
 }
 
 export function SnapshortEditor({
@@ -27,6 +28,7 @@ export function SnapshortEditor({
   onSaveFile,
   onMinimize,
   onNewScreenshot,
+  copyOnSave = false,
 }: SnapshortEditorProps) {
   const setImage = useEditorStore((s) => s.setImage);
   const current = useEditorStore((s) => s.imageDataUrl);
@@ -91,6 +93,7 @@ export function SnapshortEditor({
         onSaveFile={onSaveFile}
         onMinimize={onMinimize}
         onNewScreenshot={onNewScreenshot}
+        copyOnSave={copyOnSave}
       />
       <div className="ss-workspace">
         <EditorCanvas />
@@ -110,7 +113,7 @@ function PiiChipRail() {
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, marginBottom: 10 }}>
         <h3 style={{ margin: 0 }}>Detected PII</h3>
         <button type="button" className="ss-tool ss-warn" onClick={applyAllPii}>
-          Blur all
+          Pixelate all
         </button>
       </div>
       <ul>
@@ -119,7 +122,7 @@ function PiiChipRail() {
             <button type="button" className="ss-pii-chip" onClick={() => applyPiiHit(h)}>
               <span className="ss-pii-kind">{PII_KIND_LABELS[h.kind] ?? h.kind}</span>
               <span className="ss-pii-preview">{h.preview}</span>
-              <span className="ss-pii-action">Blur</span>
+              <span className="ss-pii-action">Pixelate</span>
             </button>
           </li>
         ))}

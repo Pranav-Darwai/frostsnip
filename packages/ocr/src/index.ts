@@ -21,22 +21,23 @@ async function localOcrReady(): Promise<boolean> {
   }
 }
 
+/**
+ * OCR only runs from files bundled with the app. Without them tesseract.js would
+ * download code and language data from a public CDN, breaking the offline promise.
+ */
 async function createOcrWorker(): Promise<Worker> {
-  const local = await localOcrReady();
+  if (!(await localOcrReady())) {
+    throw new Error("Text recognition files are missing from this build");
+  }
   const base = localOcrBase();
-  const worker = await createWorker("eng", 1, {
+  return createWorker("eng", 1, {
     logger: () => undefined,
-    ...(local
-      ? {
-          workerPath: `${base}/worker.min.js`,
-          corePath: base,
-          langPath: base,
-          workerBlobURL: false,
-          gzip: true,
-        }
-      : {}),
+    workerPath: `${base}/worker.min.js`,
+    corePath: base,
+    langPath: base,
+    workerBlobURL: false,
+    gzip: true,
   });
-  return worker;
 }
 
 /** Pre-warm OCR so the first Locate PII click feels instant. */

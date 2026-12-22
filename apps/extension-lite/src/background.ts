@@ -1,3 +1,5 @@
+import { saveCapture } from "./captureStore";
+
 async function captureAndOpen() {
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
   if (!tab?.id || tab.url?.startsWith("chrome://") || tab.url?.startsWith("edge://")) {
@@ -13,10 +15,7 @@ async function captureAndOpen() {
     throw new Error("Capture failed - empty image");
   }
 
-  await chrome.storage.session.set({
-    snapshortImage: dataUrl,
-    snapshortMode: "lite",
-  });
+  await saveCapture(dataUrl);
   await chrome.tabs.create({ url: chrome.runtime.getURL("editor.html") });
 }
 

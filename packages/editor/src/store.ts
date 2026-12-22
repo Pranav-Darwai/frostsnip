@@ -151,7 +151,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     set({
       annotations: [...annotations, ...frosts],
       piiHits: [],
-      locateNote: `Frosted ${hits.length} item${hits.length === 1 ? "" : "s"}`,
+      locateNote: `Pixelated ${hits.length} item${hits.length === 1 ? "" : "s"}`,
       ...commit(annotations, past),
     });
     return hits.length;

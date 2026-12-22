@@ -21,13 +21,11 @@
     "service_worker": "background.js",
     "type": "module"
   },
-  "permissions": ["activeTab", "tabs", "storage"],
-  "host_permissions": ["<all_urls>"],
+  "permissions": ["activeTab"],
   "commands": {
     "capture-tab": {
       "suggested_key": {
-        "default": "Ctrl+Shift+R",
-        "mac": "Command+Shift+R"
+        "default": "Alt+Shift+F"
       },
       "description": "Capture visible tab with frostSnip Lite"
     }
